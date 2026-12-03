@@ -15,6 +15,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from src.gemini_service import NetPulseGeminiAssistant
+from src.pdf_exporter import build_incident_report_pdf
 from src.predictor import DowntimePredictor, FEATURE_COLUMNS
 
 
@@ -790,11 +791,18 @@ def render_incident_report_section(
         with subtab_report:
             with st.container(border=True):
                 st.markdown(cached_report["report_markdown"])
+            pdf_bytes = build_incident_report_pdf(
+                report=cached_report,
+                telemetry=telemetry_input,
+                prediction=prediction,
+                manager_name=manager_name,
+                cluster_id=cluster_id,
+            )
             st.download_button(
-                label="⬇️ Download Full Report (.md)",
-                data=cached_report["report_markdown"].encode("utf-8"),
-                file_name=f"{cached_report['incident_id']}_incident_report.md",
-                mime="text/markdown",
+                label="⬇️ Download Full Report (PDF)",
+                data=pdf_bytes,
+                file_name=f"{cached_report['incident_id']}_incident_report.pdf",
+                mime="application/pdf",
                 key=f"dl_report_{cache_key[:10]}",
                 width="stretch",
             )
