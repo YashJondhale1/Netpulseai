@@ -1,4 +1,4 @@
-"""Automated pytest suite for SentinelNOC data, training, and inference pipeline."""
+"""Automated pytest suite for NetPulse AI data, training, and hybrid inference pipeline."""
 
 from __future__ import annotations
 
@@ -97,9 +97,55 @@ def test_extreme_failure_predicts_critical(predictor: DowntimePredictor) -> None
     result = predictor.predict(critical_sample)
     assert result["predicted_status"] == "Critical"
     assert result["status_code"] == 2
-    assert result["risk_score"] >= 70.0
+    assert result["risk_score"] >= 82.0
+    assert result["decision_source"] == "Hybrid ML + NOC Safety Guardrail"
     assert len(result["violated_thresholds"]) >= 4
     assert len(result["recommendations"]) >= 1
+
+
+def test_isolated_network_failure_regression(predictor: DowntimePredictor) -> None:
+    """Regression: isolated severe network degradation with normal CPU/Temp MUST predict Critical."""
+    isolated_net_sample = {
+        "cpu_usage_pct": 35.0,
+        "memory_usage_pct": 50.0,
+        "server_temp_c": 45.0,
+        "bandwidth_util_pct": 45.0,
+        "packet_loss_pct": 11.0,
+        "network_latency_ms": 270.0,
+        "active_camera_streams": 300,
+        "ups_load_pct": 50.0,
+    }
+
+    raw_frame = pd.DataFrame([isolated_net_sample], columns=FEATURE_COLUMNS)
+    assert int(predictor.pipeline.predict(raw_frame)[0]) == 2
+
+    result = predictor.predict(isolated_net_sample)
+    assert result["predicted_status"] == "Critical"
+    assert result["status_code"] == 2
+    assert result["risk_score"] >= 82.0
+    assert result["decision_source"] == "Hybrid ML + NOC Safety Guardrail"
+    assert any("packet_loss_pct" in v for v in result["violated_thresholds"])
+    assert any("network_latency_ms" in v for v in result["violated_thresholds"])
+
+
+def test_hybrid_guardrail_warning_consistency(predictor: DowntimePredictor) -> None:
+    """Verify Warning threshold breach never leaves final status as Normal."""
+    isolated_warn_sample = {
+        "cpu_usage_pct": 79.0,
+        "memory_usage_pct": 40.0,
+        "server_temp_c": 45.0,
+        "bandwidth_util_pct": 35.0,
+        "packet_loss_pct": 0.2,
+        "network_latency_ms": 20.0,
+        "active_camera_streams": 450,
+        "ups_load_pct": 40.0,
+    }
+
+    result = predictor.predict(isolated_warn_sample)
+    assert result["predicted_status"] in {"Warning", "Critical"}
+    assert result["status_code"] >= 1
+    assert result["risk_score"] >= 50.0
+    assert len(result["violated_thresholds"]) >= 1
 
 
 def test_healthy_inputs_predict_normal(predictor: DowntimePredictor) -> None:

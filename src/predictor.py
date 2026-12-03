@@ -1,4 +1,4 @@
-"""Inference wrapper and NOC diagnostic advisor for SentinelNOC."""
+"""Inference wrapper, Hybrid NOC Safety Guardrail, and diagnostics advisor for NetPulse AI."""
 
 from __future__ import annotations
 
@@ -24,60 +24,70 @@ FEATURE_COLUMNS: list[str] = [
     "ups_load_pct",
 ]
 
+# Hard safety thresholds guaranteed to escalate final status to Critical (min Risk Score >= 82)
+HARD_CRITICAL_THRESHOLDS: dict[str, float] = {
+    "packet_loss_pct": 5.0,
+    "network_latency_ms": 180.0,
+    "server_temp_c": 82.0,
+    "cpu_usage_pct": 94.0,
+    "bandwidth_util_pct": 94.0,
+    "ups_load_pct": 92.0,
+}
+
 # Engineering thresholds: (warning_threshold, critical_threshold, unit, label, recommendation)
 THRESHOLD_RULES: dict[str, tuple[float, float, str, str, str]] = {
     "cpu_usage_pct": (
         75.0,
-        88.0,
+        94.0,
         "%",
         "CPU Utilization",
         "Throttle non-critical video analytics jobs and rebalance VM/container compute workloads across ICCC cluster nodes.",
     ),
     "memory_usage_pct": (
         78.0,
-        90.0,
+        92.0,
         "%",
         "Memory Utilization",
         "Inspect VMS buffer caches for memory leaks, clear stale RTSP frame queues, and migrate high-memory services to standby hosts.",
     ),
     "server_temp_c": (
         65.0,
-        78.0,
+        82.0,
         "°C",
         "Server Rack Temperature",
         "Dispatch facilities team for immediate CRAC cooling inspection, verify cold-aisle airflow/chiller state, and shed thermal load.",
     ),
     "bandwidth_util_pct": (
         78.0,
-        88.0,
+        94.0,
         "%",
         "Uplink Bandwidth Utilization",
         "Initiate HSRP/LACP fiber failover prep, enforce QoS DSCP prioritization for PTZ/ANPR feeds, and cap secondary mirror traffic.",
     ),
     "packet_loss_pct": (
         1.5,
-        3.5,
+        5.0,
         "%",
         "Packet Loss",
         "Inspect SFP+ optical transceiver levels and core switch interfaces; trigger HSRP/LACP fiber failover prep to backup ring.",
     ),
     "network_latency_ms": (
         85.0,
-        150.0,
+        180.0,
         "ms",
         "Network Latency",
         "Audit BGP/OSPF routing convergence and congested aggregation links; reroute ICCC surveillance streams onto low-latency paths.",
     ),
     "active_camera_streams": (
         1750.0,
-        2150.0,
+        2250.0,
         "streams",
         "Active RTSP Camera Streams",
         "Execute VMS camera stream load balancing across secondary NVR recording nodes and temporarily step down non-priority stream bitrates.",
     ),
     "ups_load_pct": (
         75.0,
-        88.0,
+        92.0,
         "%",
         "UPS Load",
         "Perform immediate UPS backup check, verify generator auto-transfer readiness, and balance PDU phases across redundant power feeds.",
@@ -86,7 +96,7 @@ THRESHOLD_RULES: dict[str, tuple[float, float, str, str, str]] = {
 
 
 class DowntimePredictor:
-    """Loads the trained SentinelNOC pipeline and produces predictions with NOC diagnostics."""
+    """Loads the trained NetPulse AI pipeline and produces Hybrid ML + Guardrail diagnostics."""
 
     def __init__(self, model_path: str | Path | None = None) -> None:
         self.project_root = Path(__file__).resolve().parent.parent
@@ -115,21 +125,29 @@ class DowntimePredictor:
         return df[FEATURE_COLUMNS].astype(float)
 
     @staticmethod
-    def _evaluate_thresholds(row: Mapping[str, float]) -> tuple[list[str], list[str]]:
+    def _evaluate_thresholds(
+        row: Mapping[str, float],
+    ) -> tuple[list[str], list[str], list[str], list[str]]:
         violated: list[str] = []
         recommendations: list[str] = []
+        critical_breaches: list[str] = []
+        warning_breaches: list[str] = []
 
         for feature in FEATURE_COLUMNS:
             warn_th, crit_th, unit, label, rec = THRESHOLD_RULES[feature]
             val = float(row[feature])
             if val >= crit_th:
-                violated.append(f"{label} ({feature}={val:.2f}{unit} >= Critical {crit_th:g}{unit})")
+                msg = f"{label} ({feature}={val:.2f}{unit} >= Critical {crit_th:g}{unit})"
+                violated.append(msg)
+                critical_breaches.append(msg)
                 recommendations.append(rec)
             elif val >= warn_th:
-                violated.append(f"{label} ({feature}={val:.2f}{unit} >= Warning {warn_th:g}{unit})")
+                msg = f"{label} ({feature}={val:.2f}{unit} >= Warning {warn_th:g}{unit})"
+                violated.append(msg)
+                warning_breaches.append(msg)
                 recommendations.append(rec)
 
-        return violated, recommendations
+        return violated, recommendations, critical_breaches, warning_breaches
 
     def _build_result(
         self,
@@ -148,7 +166,7 @@ class DowntimePredictor:
         for idx, cls_id in enumerate(classes):
             prob_map[STATUS_LABELS[int(cls_id)]] = float(probs[idx])
 
-        risk_score = float(
+        ml_risk_score = float(
             np.clip(
                 0.0 * prob_map["Normal"] + 45.0 * prob_map["Warning"] + 100.0 * prob_map["Critical"],
                 0.0,
@@ -156,13 +174,40 @@ class DowntimePredictor:
             )
         )
 
-        violated, recommendations = self._evaluate_thresholds(row)
-        status_label = STATUS_LABELS[int(pred_code)]
+        violated, recommendations, critical_breaches, warning_breaches = self._evaluate_thresholds(row)
+        ml_code = int(pred_code)
+        ml_status = STATUS_LABELS[ml_code]
+
+        hard_critical_breached = any(
+            float(row[feat]) >= thresh for feat, thresh in HARD_CRITICAL_THRESHOLDS.items()
+        ) or bool(critical_breaches)
+
+        # Deterministic Hybrid NOC Safety Guardrail guarantees banner, risk score, and alerts never contradict
+        if hard_critical_breached:
+            final_code = 2
+            guardrail_floor = min(100.0, 82.0 + 3.0 * max(0, len(critical_breaches) - 1))
+            risk_score = max(ml_risk_score, guardrail_floor)
+            decision_source = "Hybrid ML + NOC Safety Guardrail"
+        elif warning_breaches and ml_code == 0:
+            final_code = 1
+            guardrail_floor = min(68.0, 50.0 + 4.0 * max(0, len(warning_breaches) - 1))
+            risk_score = max(ml_risk_score, guardrail_floor)
+            decision_source = "Hybrid ML + NOC Safety Guardrail"
+        else:
+            final_code = ml_code
+            risk_score = ml_risk_score
+            if final_code == 2:
+                risk_score = max(risk_score, 70.0)
+            elif final_code == 1:
+                risk_score = max(risk_score, 40.0)
+            decision_source = "ML Predictive Engine"
+
+        status_label = STATUS_LABELS[final_code]
 
         if not recommendations:
             if status_label == "Normal":
                 recommendations = [
-                    "All telemetry within nominal operating envelope; continue automated NOC polling."
+                    "All telemetry within nominal operating envelope; continue automated NetPulse AI polling."
                 ]
             elif status_label == "Warning":
                 recommendations = [
@@ -175,10 +220,14 @@ class DowntimePredictor:
 
         return {
             "predicted_status": status_label,
-            "status_code": int(pred_code),
+            "status_code": final_code,
+            "ml_predicted_status": ml_status,
+            "decision_source": decision_source,
             "probabilities": prob_map,
-            "risk_score": round(risk_score, 2),
+            "risk_score": round(float(np.clip(risk_score, 0.0, 100.0)), 2),
             "violated_thresholds": violated,
+            "critical_violations": critical_breaches,
+            "warning_violations": warning_breaches,
             "recommendations": recommendations,
         }
 

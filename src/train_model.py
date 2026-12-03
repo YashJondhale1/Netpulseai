@@ -1,4 +1,4 @@
-"""Model training, cross-validation comparison, and export pipeline for SentinelNOC."""
+"""Model training, cross-validation comparison, and export pipeline for NetPulse AI."""
 
 from __future__ import annotations
 
@@ -141,7 +141,7 @@ def print_comparison_table(results: list[dict[str, Any]]) -> None:
     )
     sep = "-" * len(header)
     print("\n" + sep)
-    print("SentinelNOC — 5-Fold Stratified CV & Holdout Test Comparison")
+    print("NetPulse AI — 5-Fold Stratified CV & Holdout Test Comparison")
     print(sep)
     print(header)
     print(sep)
@@ -163,7 +163,7 @@ def train_and_evaluate(
     model_output_path: Path | None = None,
     metrics_output_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Train, cross-validate, select, and export the best SentinelNOC pipeline."""
+    """Train, cross-validate, select, and export the best NetPulse AI pipeline."""
     project_root = Path(__file__).resolve().parent.parent
     data_path = data_path or (project_root / "data" / "telemetry_data.csv")
     model_output_path = model_output_path or (project_root / "models" / "downtime_model.joblib")

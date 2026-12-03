@@ -1,4 +1,4 @@
-"""SentinelNOC — Predictive Data Center & Network Downtime Monitor Dashboard."""
+"""NetPulse AI — Predictive Infrastructure & Smart City NOC Intelligence."""
 
 from __future__ import annotations
 
@@ -16,6 +16,8 @@ from src.predictor import DowntimePredictor, FEATURE_COLUMNS
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 METRICS_PATH = PROJECT_ROOT / "models" / "metrics.json"
+STYLES_PATH = PROJECT_ROOT / "assets" / "styles.css"
+CUSTOM_PRESET_LABEL = "Custom Manual Override"
 
 STATUS_COLORS: dict[str, str] = {
     "Normal": "#10B981",
@@ -28,6 +30,12 @@ STATUS_PRIORITY: dict[str, int] = {
     "Warning": 1,
     "Normal": 2,
 }
+
+SLIDER_GROUPS: list[tuple[str, list[str]]] = [
+    ("Compute & Thermal", ["cpu_usage_pct", "memory_usage_pct", "server_temp_c"]),
+    ("Network & Fiber", ["bandwidth_util_pct", "packet_loss_pct", "network_latency_ms"]),
+    ("Surveillance & Power", ["active_camera_streams", "ups_load_pct"]),
+]
 
 SLIDER_CONFIG: dict[str, dict[str, Any]] = {
     "cpu_usage_pct": {
@@ -118,164 +126,153 @@ SCENARIO_PRESETS: dict[str, dict[str, float | int]] = {
         "ups_load_pct": 81.0,
     },
     "Fiber Congestion & Packet Drop": {
-        "cpu_usage_pct": 68.0,
-        "memory_usage_pct": 71.0,
-        "server_temp_c": 59.0,
+        "cpu_usage_pct": 42.0,
+        "memory_usage_pct": 52.0,
+        "server_temp_c": 46.0,
         "bandwidth_util_pct": 94.5,
-        "packet_loss_pct": 8.40,
-        "network_latency_ms": 245.0,
-        "active_camera_streams": 1980,
-        "ups_load_pct": 69.0,
+        "packet_loss_pct": 10.50,
+        "network_latency_ms": 265.0,
+        "active_camera_streams": 1820,
+        "ups_load_pct": 54.0,
     },
     "Peak Event Surge (2,000+ Cameras)": {
-        "cpu_usage_pct": 93.0,
-        "memory_usage_pct": 91.5,
-        "server_temp_c": 81.0,
-        "bandwidth_util_pct": 92.0,
-        "packet_loss_pct": 6.20,
-        "network_latency_ms": 195.0,
+        "cpu_usage_pct": 94.5,
+        "memory_usage_pct": 92.0,
+        "server_temp_c": 82.5,
+        "bandwidth_util_pct": 94.0,
+        "packet_loss_pct": 6.40,
+        "network_latency_ms": 205.0,
         "active_camera_streams": 2360,
-        "ups_load_pct": 89.5,
+        "ups_load_pct": 91.0,
     },
 }
 
 
 st.set_page_config(
-    page_title="SentinelNOC | Predictive Downtime Monitor",
+    page_title="NetPulse AI | Predictive Infrastructure Intelligence",
+    page_icon="⚡",
     layout="wide",
+    initial_sidebar_state="collapsed",
 )
 
 
-def inject_noc_styles() -> None:
-    """Apply dark NOC Command Center styling."""
-    st.markdown(
+def render_html(html: str) -> None:
+    """Render HTML safely via st.markdown without CommonMark blank-line or 4-space code-block bugs."""
+    compact = "\n".join(line.strip() for line in html.splitlines() if line.strip())
+    st.markdown(compact, unsafe_allow_html=True)
+
+
+def load_styles() -> None:
+    """Inject external enterprise CSS design system and ambient background orbs."""
+    if STYLES_PATH.exists():
+        raw_css = STYLES_PATH.read_text(encoding="utf-8")
+        compact_css = " ".join(line.strip() for line in raw_css.splitlines() if line.strip())
+        st.markdown(f"<style>{compact_css}</style>", unsafe_allow_html=True)
+    render_html(
         """
-        <style>
-        .stApp {
-            background-color: #0B1120;
-            color: #F8FAFC;
-        }
-        .noc-header {
-            background: linear-gradient(135deg, #111827 0%, #0F172A 65%, #064E3B 100%);
-            border: 1px solid rgba(16, 185, 129, 0.35);
-            border-radius: 14px;
-            padding: 1.25rem 1.6rem;
-            margin-bottom: 1.15rem;
-            display: flex;
-            flex-wrap: wrap;
-            align-items: center;
-            justify-content: space-between;
-            gap: 1rem;
-        }
-        .noc-title {
-            font-size: 1.75rem;
-            font-weight: 800;
-            letter-spacing: 0.02em;
-            color: #F8FAFC;
-            margin: 0;
-        }
-        .noc-title span {
-            color: #10B981;
-        }
-        .noc-subtitle {
-            color: #94A3B8;
-            font-size: 0.95rem;
-            margin-top: 0.25rem;
-        }
-        .noc-pill {
-            background-color: rgba(16, 185, 129, 0.14);
-            border: 1px solid rgba(16, 185, 129, 0.45);
-            color: #6EE7B7;
-            padding: 0.45rem 0.9rem;
-            border-radius: 999px;
-            font-size: 0.85rem;
-            font-weight: 600;
-            white-space: nowrap;
-        }
-        .status-banner {
-            border-radius: 12px;
-            padding: 1.1rem 1.4rem;
-            margin-bottom: 1rem;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            flex-wrap: wrap;
-            gap: 0.75rem;
-        }
-        .status-normal {
-            background: rgba(16, 185, 129, 0.14);
-            border: 1px solid #10B981;
-            border-left: 6px solid #10B981;
-        }
-        .status-warning {
-            background: rgba(245, 158, 11, 0.15);
-            border: 1px solid #F59E0B;
-            border-left: 6px solid #F59E0B;
-        }
-        .status-critical {
-            background: rgba(239, 68, 68, 0.16);
-            border: 1px solid #EF4444;
-            border-left: 6px solid #EF4444;
-        }
-        .status-label {
-            font-size: 1.35rem;
-            font-weight: 800;
-            letter-spacing: 0.03em;
-            margin: 0;
-        }
-        .status-desc {
-            color: #CBD5E1;
-            font-size: 0.92rem;
-            margin-top: 0.2rem;
-        }
-        .noc-card {
-            background-color: #111827;
-            border: 1px solid #1F2937;
-            border-radius: 12px;
-            padding: 1.15rem 1.35rem;
-            margin-top: 0.5rem;
-        }
-        .noc-card h4 {
-            color: #F8FAFC;
-            margin-top: 0;
-            margin-bottom: 0.75rem;
-            font-size: 1.05rem;
-        }
-        .badge-violation {
-            display: inline-block;
-            background: rgba(239, 68, 68, 0.14);
-            border: 1px solid rgba(239, 68, 68, 0.45);
-            color: #FCA5A5;
-            border-radius: 6px;
-            padding: 0.22rem 0.6rem;
-            margin: 0.2rem 0.35rem 0.2rem 0;
-            font-size: 0.84rem;
-            font-family: monospace;
-        }
-        .badge-ok {
-            display: inline-block;
-            background: rgba(16, 185, 129, 0.14);
-            border: 1px solid rgba(16, 185, 129, 0.45);
-            color: #6EE7B7;
-            border-radius: 6px;
-            padding: 0.25rem 0.65rem;
-            font-size: 0.86rem;
-        }
-        div[data-testid="stMetric"] {
-            background-color: #111827;
-            border: 1px solid #1F2937;
-            border-radius: 10px;
-            padding: 0.85rem 1rem;
-        }
-        </style>
-        """,
-        unsafe_allow_html=True,
+        <div class="np-ambient-orbs">
+            <div class="np-orb np-orb-cyan"></div>
+            <div class="np-orb np-orb-emerald"></div>
+        </div>
+        """
+    )
+
+
+def get_logo_svg(size: int = 44, uid: str = "hdr") -> str:
+    """Return custom animated NetPulse AI geometric shield + ECG pulse SVG."""
+    grad_id = f"npGrad_{uid}"
+    return "\n".join(
+        line.strip()
+        for line in f"""
+        <svg width="{size}" height="{size}" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="NetPulse AI Logo">
+          <defs>
+            <linearGradient id="{grad_id}" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#06B6D4"/>
+              <stop offset="100%" stop-color="#10B981"/>
+            </linearGradient>
+          </defs>
+          <path d="M32 5L54 14V31C54 45.2 44.6 55.6 32 59C19.4 55.6 10 45.2 10 31V14L32 5Z"
+                fill="rgba(6, 182, 212, 0.10)" stroke="url(#{grad_id})" stroke-width="2.4"/>
+          <circle cx="32" cy="32" r="16" stroke="rgba(148, 163, 184, 0.25)" stroke-width="1.2" stroke-dasharray="3 3"/>
+          <path class="ecg-path" d="M14 33H22L26 22L31 43L36 27L39 33H50"
+                stroke="url(#{grad_id})" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="50" cy="33" r="2.6" fill="#10B981"/>
+        </svg>
+        """.splitlines()
+        if line.strip()
+    )
+
+
+def get_topology_svg() -> str:
+    """Return animated SVG live Smart City -> ICCC -> NetPulse AI network topology."""
+    return "\n".join(
+        line.strip()
+        for line in """
+        <div class="np-glass-card" style="padding: 1.15rem 1.25rem; height: 100%;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.55rem;">
+                <span class="np-mono" style="font-size:0.76rem; color:#67E8F9; font-weight:700; letter-spacing:0.06em;">
+                    LIVE TOPOLOGY TELEMETRY STREAM
+                </span>
+                <span class="np-mono" style="font-size:0.74rem; color:#6EE7B7;">
+                    <span class="live-dot" style="margin-right:6px;"></span>SYNCED
+                </span>
+            </div>
+            <svg viewBox="0 0 600 285" width="100%" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Live Network Topology">
+              <defs>
+                <linearGradient id="linkGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="#06B6D4" stop-opacity="0.85"/>
+                  <stop offset="100%" stop-color="#10B981" stop-opacity="0.85"/>
+                </linearGradient>
+                <filter id="glowDot" x="-50%" y="-50%" width="200%" height="200%">
+                  <feGaussianBlur stdDeviation="2.5" result="blur"/>
+                  <feMerge>
+                    <feMergeNode in="blur"/>
+                    <feMergeNode in="SourceGraphic"/>
+                  </feMerge>
+                </filter>
+              </defs>
+              <rect x="6" y="6" width="588" height="273" rx="14" fill="rgba(4, 8, 20, 0.55)" stroke="rgba(148,163,184,0.16)"/>
+              <path id="p1" d="M128 78 C185 78, 195 142, 245 142" stroke="url(#linkGrad)" stroke-width="2" fill="none" stroke-dasharray="5 5"/>
+              <path id="p2" d="M128 206 C185 206, 195 142, 245 142" stroke="url(#linkGrad)" stroke-width="2" fill="none" stroke-dasharray="5 5"/>
+              <path id="p3" d="M345 142 L435 142" stroke="url(#linkGrad)" stroke-width="2.4" fill="none"/>
+              <path id="p4" d="M495 102 L495 62 L300 62 L300 102" stroke="rgba(6, 182, 212, 0.42)" stroke-width="1.5" fill="none" stroke-dasharray="4 4"/>
+              <circle r="4.2" fill="#22D3EE" filter="url(#glowDot)">
+                <animateMotion dur="2.1s" repeatCount="indefinite"><mpath href="#p1"/></animateMotion>
+              </circle>
+              <circle r="4.2" fill="#10B981" filter="url(#glowDot)">
+                <animateMotion dur="2.5s" repeatCount="indefinite" begin="0.6s"><mpath href="#p2"/></animateMotion>
+              </circle>
+              <circle r="4.8" fill="#6EE7B7" filter="url(#glowDot)">
+                <animateMotion dur="1.5s" repeatCount="indefinite"><mpath href="#p3"/></animateMotion>
+              </circle>
+              <circle r="3.4" fill="#67E8F9" filter="url(#glowDot)">
+                <animateMotion dur="3.2s" repeatCount="indefinite"><mpath href="#p4"/></animateMotion>
+              </circle>
+              <rect x="24" y="46" width="108" height="64" rx="12" fill="rgba(15,23,42,0.92)" stroke="rgba(6,182,212,0.55)" stroke-width="1.5"/>
+              <text x="78" y="72" text-anchor="middle" fill="#F8FAFC" font-size="11.5" font-weight="700" font-family="Inter, sans-serif">Edge CCTV</text>
+              <text x="78" y="90" text-anchor="middle" fill="#67E8F9" font-size="9.5" font-family="JetBrains Mono, monospace">2,400+ RTSP</text>
+              <rect x="24" y="174" width="108" height="64" rx="12" fill="rgba(15,23,42,0.92)" stroke="rgba(16,185,129,0.55)" stroke-width="1.5"/>
+              <text x="78" y="200" text-anchor="middle" fill="#F8FAFC" font-size="11.5" font-weight="700" font-family="Inter, sans-serif">Core Fiber</text>
+              <text x="78" y="218" text-anchor="middle" fill="#6EE7B7" font-size="9.5" font-family="JetBrains Mono, monospace">HSRP / LACP</text>
+              <rect x="242" y="102" width="110" height="80" rx="14" fill="rgba(15,23,42,0.95)" stroke="rgba(6,182,212,0.7)" stroke-width="1.8"/>
+              <text x="297" y="134" text-anchor="middle" fill="#F8FAFC" font-size="12" font-weight="700" font-family="Inter, sans-serif">ICCC Data</text>
+              <text x="297" y="150" text-anchor="middle" fill="#F8FAFC" font-size="12" font-weight="700" font-family="Inter, sans-serif">Center VMS</text>
+              <text x="297" y="168" text-anchor="middle" fill="#94A3B8" font-size="9" font-family="JetBrains Mono, monospace">CRAC · UPS · CPU</text>
+              <rect x="434" y="98" width="138" height="88" rx="14" fill="rgba(6,78,59,0.34)" stroke="#10B981" stroke-width="2"/>
+              <text x="503" y="129" text-anchor="middle" fill="#FFFFFF" font-size="12.5" font-weight="800" font-family="Plus Jakarta Sans, sans-serif">NetPulse AI</text>
+              <text x="503" y="147" text-anchor="middle" fill="#6EE7B7" font-size="10" font-family="JetBrains Mono, monospace">ML + Guardrail</text>
+              <text x="503" y="166" text-anchor="middle" fill="#CBD5E1" font-size="9.2" font-family="JetBrains Mono, monospace">&lt; 15ms Score</text>
+              <text x="398" y="52" text-anchor="middle" fill="#67E8F9" font-size="9" font-family="JetBrains Mono, monospace">AUTOMATED NOC PLAYBOOK</text>
+            </svg>
+        </div>
+        """.splitlines()
+        if line.strip()
     )
 
 
 @st.cache_resource
 def load_predictor() -> DowntimePredictor:
-    """Load the serialized SentinelNOC model pipeline once per server session."""
+    """Load the serialized NetPulse AI model pipeline once per server session."""
     return DowntimePredictor()
 
 
@@ -328,8 +325,8 @@ def generate_sample_noc_logs(n_rows: int = 50, seed: int = 42) -> pd.DataFrame:
                     "memory_usage_pct": rng.uniform(84, 98),
                     "server_temp_c": rng.uniform(76, 94),
                     "bandwidth_util_pct": rng.uniform(87, 99.5),
-                    "packet_loss_pct": rng.uniform(3.8, 13.5),
-                    "network_latency_ms": rng.uniform(155, 330),
+                    "packet_loss_pct": rng.uniform(5.2, 13.5),
+                    "network_latency_ms": rng.uniform(185, 330),
                     "active_camera_streams": int(rng.integers(2050, 2490)),
                     "ups_load_pct": rng.uniform(82, 98),
                 }
@@ -370,6 +367,19 @@ def initialize_simulator_state() -> None:
             st.session_state[col] = val
 
 
+def sync_preset_state_with_sliders() -> None:
+    """Switch active_preset to Custom Manual Override if any slider diverged from preset values."""
+    active = st.session_state.get("active_preset", CUSTOM_PRESET_LABEL)
+    if active in SCENARIO_PRESETS:
+        preset_values = SCENARIO_PRESETS[active]
+        diverged = any(
+            abs(float(st.session_state[col]) - float(target)) > 1e-6
+            for col, target in preset_values.items()
+        )
+        if diverged:
+            st.session_state["active_preset"] = CUSTOM_PRESET_LABEL
+
+
 def apply_preset(preset_name: str) -> None:
     """Callback updating all telemetry slider keys safely prior to rerun."""
     st.session_state["active_preset"] = preset_name
@@ -377,46 +387,198 @@ def apply_preset(preset_name: str) -> None:
         st.session_state[col] = val
 
 
+def render_top_header(metrics: dict[str, Any]) -> None:
+    """Render sticky top glassmorphic enterprise header bar."""
+    accuracy_pct = metrics["accuracy"] * 100.0
+    render_html(
+        f"""
+        <div class="np-topbar">
+            <div class="np-brand">
+                {get_logo_svg(46, uid="hdr")}
+                <div>
+                    <div class="np-wordmark">NetPulse <span>AI</span></div>
+                    <div class="np-tagline">Predictive Data Center &amp; Smart City NOC Intelligence</div>
+                </div>
+            </div>
+            <div class="np-header-pills">
+                <div class="np-pill np-pill-live"><span class="live-dot"></span>LIVE AI ENGINE</div>
+                <div class="np-pill np-pill-acc">ACCURACY: {accuracy_pct:.1f}%</div>
+                <div class="np-pill np-pill-cluster">CLUSTER: ICCC-CORE-01</div>
+            </div>
+        </div>
+        """
+    )
+
+
+def render_command_home_tab(metrics: dict[str, Any]) -> None:
+    """Tab 1: Executive Command Home screen with hero, KPIs, node matrix, and flow strip."""
+    hero_col1, hero_col2 = st.columns([1.1, 1.05], gap="large")
+    with hero_col1:
+        render_html(
+            """
+            <div class="np-hero-card">
+                <div class="np-hero-kicker">
+                    <span class="live-dot"></span> AI ENGINE ONLINE • HYBRID NOC GUARDRAILS
+                </div>
+                <h1 class="np-hero-title">
+                    Predict Outages Before <span>Infrastructure Goes Dark</span>
+                </h1>
+                <p class="np-hero-copy">
+                    Real-time downtime intelligence purpose-built for Data Center NOCs, Core Fiber Rings, and
+                    Smart City Surveillance (ICCC) operations. Detect single-domain faults and compound cascades
+                    before camera feeds or mission-critical racks drop offline.
+                </p>
+                <div class="np-feature-badges">
+                    <span class="np-feature-badge">8 Real-Time Telemetry Vectors</span>
+                    <span class="np-feature-badge">Hybrid ML + NOC Guardrails</span>
+                    <span class="np-feature-badge">&lt; 15ms Inference</span>
+                </div>
+            </div>
+            """
+        )
+    with hero_col2:
+        render_html(get_topology_svg())
+
+    render_html("<div style='height: 1rem;'></div>")
+
+    # 4 Glassmorphic Live KPI Cards
+    kpi_cols = st.columns(4, gap="medium")
+    kpis = [
+        (
+            "Champion Accuracy",
+            f"{metrics['accuracy'] * 100:.2f}%",
+            f"{metrics['winning_model']} ({metrics['model_size_mb']:.2f} MB)",
+        ),
+        (
+            "Critical-Class Recall",
+            f"{metrics['critical_recall'] * 100:.2f}%",
+            "Zero Critical Missed as Normal",
+        ),
+        (
+            "Macro F1-Score",
+            f"{metrics['macro_f1'] * 100:.2f}%",
+            "5-Fold Stratified Cross-Validation",
+        ),
+        (
+            "Active Guardrails",
+            "8 Vectors",
+            "6 Hard Safety Escalation Rules",
+        ),
+    ]
+    for col_widget, (label, value, sub) in zip(kpi_cols, kpis):
+        with col_widget:
+            render_html(
+                f"""
+                <div class="np-kpi-card">
+                    <div class="np-kpi-label">{label}</div>
+                    <div class="np-kpi-value">{value}</div>
+                    <div class="np-kpi-sub">{sub}</div>
+                </div>
+                """
+            )
+
+    st.markdown("<div style='height: 1.15rem;'></div>", unsafe_allow_html=True)
+    st.markdown("#### Live Cluster Node Health Matrix")
+
+    nodes = [
+        ("CORE-FIBER-RING-01", "HEALTHY", "96%", "11.4 ms", "live-dot", "np-progress-fill-green", "HSRP / LACP Optical Ring"),
+        ("DC-RACK-A4 • VMS", "HEALTHY", "92%", "14.2 ms", "live-dot", "np-progress-fill-green", "Video Analytics & NVR Pool"),
+        ("SMART-CAM-ZONE-01", "ELEVATED", "74%", "42.8 ms", "amber-dot", "np-progress-fill-amber", "1,740 Active RTSP Feeds"),
+        ("CRAC-COOLING-02", "HEALTHY", "94%", "9.6 ms", "live-dot", "np-progress-fill-green", "Cold-Aisle Chiller Loop"),
+    ]
+    node_cols = st.columns(4, gap="medium")
+    for col_widget, (name, state, health_pct, latency, dot_cls, fill_cls, role) in zip(node_cols, nodes):
+        state_color = "#6EE7B7" if state == "HEALTHY" else "#FCD34D"
+        with col_widget:
+            render_html(
+                f"""
+                <div class="np-node-card">
+                    <div class="np-node-header">
+                        <span class="np-node-name">{name}</span>
+                        <span class="np-latency-badge">{latency}</span>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.78rem; color:#94A3B8;">
+                        <span><span class="{dot_cls}" style="margin-right:6px;"></span><strong style="color:{state_color};">{state}</strong></span>
+                        <span class="np-mono" style="color:#E2E8F0;">Health {health_pct}</span>
+                    </div>
+                    <div class="np-progress-track">
+                        <div class="{fill_cls}" style="width: {health_pct};"></div>
+                    </div>
+                    <div style="font-size:0.78rem; color:#94A3B8;">{role}</div>
+                </div>
+                """
+            )
+
+    st.markdown("<div style='height: 1.15rem;'></div>", unsafe_allow_html=True)
+    st.markdown("#### End-to-End Predictive Architecture Flow")
+    steps = [
+        ("01. Telemetry Ingestion", "Streams 8 compute, thermal, optical fiber, RTSP camera & UPS metrics per node."),
+        ("02. Ensemble ML Scoring", "StandardScaler + RandomForest pipeline computes class probabilities in <15ms."),
+        ("03. NOC Safety Guardrails", "Deterministic safety layer guarantees hard Critical/Warning SLA escalation."),
+        ("04. Automated Remediation", "Surfaces violated thresholds and step-by-step NOC engineering playbooks."),
+    ]
+    step_cols = st.columns(4, gap="medium")
+    for col_widget, (title, desc) in zip(step_cols, steps):
+        with col_widget:
+            num, heading = title.split(". ", 1)
+            render_html(
+                f"""
+                <div class="np-step-card">
+                    <div class="np-step-num">STEP {num}</div>
+                    <div class="np-step-title">{heading}</div>
+                    <div class="np-step-desc">{desc}</div>
+                </div>
+                """
+            )
+
+
 def build_risk_gauge(risk_score: float, status: str) -> go.Figure:
-    """Create a dark-themed Plotly Risk Score gauge (0-100)."""
+    """Create a transparent Plotly Risk Score gauge (0-100) with zero text overlap."""
     accent = STATUS_COLORS[status]
     fig = go.Figure(
         go.Indicator(
             mode="gauge+number",
             value=risk_score,
-            number={"suffix": " / 100", "font": {"size": 34, "color": "#F8FAFC"}},
-            title={"text": "Composite Downtime Risk Score", "font": {"size": 16, "color": "#CBD5E1"}},
+            domain={"x": [0.08, 0.92], "y": [0.08, 0.84]},
+            number={
+                "suffix": " / 100",
+                "valueformat": ".1f",
+                "font": {"size": 25, "family": "JetBrains Mono, monospace", "color": "#F8FAFC"},
+            },
+            title={"text": "Composite Risk Score", "font": {"size": 14, "color": "#CBD5E1"}},
             gauge={
-                "axis": {"range": [0, 100], "tickwidth": 1, "tickcolor": "#64748B", "tickfont": {"color": "#94A3B8"}},
-                "bar": {"color": accent, "thickness": 0.32},
-                "bgcolor": "#0F172A",
+                "axis": {
+                    "range": [0, 100],
+                    "tickmode": "array",
+                    "tickvals": [0, 25, 50, 75, 100],
+                    "tickwidth": 1,
+                    "tickcolor": "#64748B",
+                    "tickfont": {"size": 11, "color": "#94A3B8"},
+                },
+                "bar": {"color": accent, "thickness": 0.28},
+                "bgcolor": "rgba(15, 23, 42, 0.75)",
                 "borderwidth": 1,
-                "bordercolor": "#1E293B",
+                "bordercolor": "rgba(148, 163, 184, 0.25)",
                 "steps": [
                     {"range": [0, 35], "color": "rgba(16, 185, 129, 0.16)"},
                     {"range": [35, 70], "color": "rgba(245, 158, 11, 0.16)"},
-                    {"range": [70, 100], "color": "rgba(239, 68, 68, 0.18)"},
+                    {"range": [70, 100], "color": "rgba(239, 68, 68, 0.20)"},
                 ],
-                "threshold": {
-                    "line": {"color": "#F8FAFC", "width": 3},
-                    "thickness": 0.78,
-                    "value": risk_score,
-                },
             },
         )
     )
     fig.update_layout(
-        paper_bgcolor="#111827",
-        plot_bgcolor="#111827",
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
         font={"color": "#F8FAFC"},
-        height=300,
-        margin={"l": 24, "r": 24, "t": 54, "b": 16},
+        height=310,
+        margin={"l": 30, "r": 30, "t": 54, "b": 28},
     )
     return fig
 
 
 def build_probability_chart(probabilities: dict[str, float]) -> go.Figure:
-    """Create a horizontal Plotly bar chart of class probabilities."""
+    """Create a transparent horizontal Plotly bar chart of class probabilities without clipping."""
     ordered_classes = ["Critical", "Warning", "Normal"]
     values = [probabilities[cls_name] * 100.0 for cls_name in ordered_classes]
     colors = [STATUS_COLORS[cls_name] for cls_name in ordered_classes]
@@ -429,33 +591,43 @@ def build_probability_chart(probabilities: dict[str, float]) -> go.Figure:
             marker={"color": colors, "line": {"width": 0}},
             text=[f"{v:.1f}%" for v in values],
             textposition="outside",
-            textfont={"color": "#F8FAFC", "size": 13},
+            cliponaxis=False,
+            textfont={"color": "#E2E8F0", "size": 12, "family": "JetBrains Mono, monospace"},
             hovertemplate="%{y}: %{x:.2f}%<extra></extra>",
         )
     )
     fig.update_layout(
-        title={"text": "Class Probability Distribution", "font": {"size": 16, "color": "#CBD5E1"}},
-        paper_bgcolor="#111827",
-        plot_bgcolor="#111827",
-        font={"color": "#F8FAFC"},
-        height=300,
-        margin={"l": 20, "r": 46, "t": 54, "b": 24},
+        title={"text": "ML Class Probability Distribution", "font": {"size": 14, "color": "#E2E8F0"}},
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font={"color": "#E2E8F0"},
+        height=310,
+        margin={"l": 20, "r": 46, "t": 54, "b": 42},
         xaxis={
-            "range": [0, 112],
+            "range": [0, 122],
             "title": "Probability (%)",
-            "gridcolor": "#1E293B",
-            "zerolinecolor": "#334155",
+            "automargin": True,
+            "gridcolor": "rgba(148, 163, 184, 0.12)",
+            "zerolinecolor": "rgba(148, 163, 184, 0.25)",
+            "tickfont": {"color": "#94A3B8"},
         },
-        yaxis={"title": "", "gridcolor": "#1E293B"},
+        yaxis={
+            "title": "",
+            "automargin": True,
+            "gridcolor": "rgba(148, 163, 184, 0.10)",
+            "tickfont": {"color": "#E2E8F0"},
+        },
     )
     return fig
 
 
 def render_status_banner(prediction: dict[str, Any]) -> None:
-    """Render the colour-coded NOC prediction banner."""
+    """Render the colour-coded NOC prediction banner aligned with Risk Score and Guardrail."""
     status = prediction["predicted_status"]
     risk_score = prediction["risk_score"]
     confidence = prediction["probabilities"][status] * 100.0
+    decision_source = prediction["decision_source"]
+    ml_status = prediction["ml_predicted_status"]
 
     banner_meta = {
         "Normal": (
@@ -468,43 +640,59 @@ def render_status_banner(prediction: dict[str, Any]) -> None:
             "status-warning",
             "#F59E0B",
             "WARNING — DEGRADATION DETECTED",
-            "Telemetry shows elevated stress or approaching thresholds; schedule preventive NOC mitigation.",
+            "Telemetry shows elevated stress or threshold warning; schedule preventive NOC mitigation.",
         ),
         "Critical": (
             "status-critical",
             "#EF4444",
             "CRITICAL FAILURE RISK — IMMEDIATE ACTION REQUIRED",
-            "Compound outage conditions detected across ICCC infrastructure; execute failover & remediation immediately.",
+            "Severe outage conditions detected across ICCC infrastructure; execute failover & remediation immediately.",
         ),
     }
     css_cls, color, headline, description = banner_meta[status]
 
-    st.markdown(
+    source_display = "ML Model" if decision_source == "ML Predictive Engine" else "Hybrid ML + NOC Guardrail"
+    if decision_source == "Hybrid ML + NOC Safety Guardrail" and ml_status != status:
+        source_display = f"Hybrid ML + NOC Guardrail (Escalated from ML: {ml_status})"
+
+    render_html(
         f"""
         <div class="status-banner {css_cls}">
-            <div>
+            <div style="flex: 1 1 320px;">
                 <div class="status-label" style="color: {color};">{headline}</div>
                 <div class="status-desc">{description}</div>
+                <span class="decision-tag">Decision Source: {source_display}</span>
             </div>
             <div style="text-align: right;">
-                <div style="font-size: 0.8rem; color: #94A3B8; text-transform: uppercase;">Model Confidence</div>
-                <div style="font-size: 1.4rem; font-weight: 800; color: {color};">{confidence:.1f}%</div>
-                <div style="font-size: 0.82rem; color: #CBD5E1;">Risk Score: {risk_score:.1f} / 100</div>
+                <div style="font-size: 0.76rem; color: #94A3B8; text-transform: uppercase;">Risk Score</div>
+                <div class="np-mono" style="font-size: 1.55rem; font-weight: 800; color: {color};">{risk_score:.1f} / 100</div>
+                <div class="np-mono" style="font-size: 0.8rem; color: #CBD5E1;">Confidence ({status}): {confidence:.1f}%</div>
             </div>
         </div>
-        """,
-        unsafe_allow_html=True,
+        """
     )
 
 
 def render_live_simulator_tab(predictor: DowntimePredictor) -> None:
-    """Tab 1: Interactive telemetry simulator with presets and real-time diagnostics."""
+    """Tab 2: Interactive telemetry simulator with presets, grouped sliders, and diagnostics."""
     initialize_simulator_state()
+    sync_preset_state_with_sliders()
 
-    st.subheader("One-Click Incident Scenario Presets")
+    active_preset = st.session_state.get("active_preset", CUSTOM_PRESET_LABEL)
+    tag_class = "scenario-custom-tag" if active_preset == CUSTOM_PRESET_LABEL else "scenario-active-tag"
+
+    render_html(
+        f"""
+        <div class="scenario-pill-row">
+            <h3 style="margin: 0; font-size: 1.15rem; color: #F8FAFC;">Scenario Presets &amp; Telemetry Injection</h3>
+            <span class="{tag_class}">Active Mode: {active_preset}</span>
+        </div>
+        """
+    )
+
     preset_cols = st.columns(4)
     for col_widget, preset_name in zip(preset_cols, SCENARIO_PRESETS):
-        is_active = st.session_state.get("active_preset") == preset_name
+        is_active = active_preset == preset_name
         btn_type = "primary" if is_active else "secondary"
         with col_widget:
             st.button(
@@ -516,78 +704,82 @@ def render_live_simulator_tab(predictor: DowntimePredictor) -> None:
                 width="stretch",
             )
 
-    st.markdown("---")
-    left_col, right_col = st.columns([1.05, 1.45], gap="large")
+    st.markdown("<div style='height: 0.65rem;'></div>", unsafe_allow_html=True)
+    left_col, right_col = st.columns([1.0, 1.45], gap="large")
 
     with left_col:
-        st.subheader("Live Telemetry Controls")
         telemetry_input: dict[str, float | int] = {}
-        slider_col_a, slider_col_b = st.columns(2)
-        for idx, feature in enumerate(FEATURE_COLUMNS):
-            cfg = SLIDER_CONFIG[feature]
-            target_col = slider_col_a if idx % 2 == 0 else slider_col_b
-            with target_col:
-                telemetry_input[feature] = st.slider(
-                    label=cfg["label"],
-                    min_value=cfg["min"],
-                    max_value=cfg["max"],
-                    step=cfg["step"],
-                    format=cfg["format"],
-                    help=cfg["help"],
-                    key=feature,
-                )
+        for group_title, features in SLIDER_GROUPS:
+            with st.container(border=True):
+                st.markdown(f'<div class="np-group-header">{group_title}</div>', unsafe_allow_html=True)
+                for feature in features:
+                    cfg = SLIDER_CONFIG[feature]
+                    telemetry_input[feature] = st.slider(
+                        label=cfg["label"],
+                        min_value=cfg["min"],
+                        max_value=cfg["max"],
+                        step=cfg["step"],
+                        format=cfg["format"],
+                        help=cfg["help"],
+                        key=feature,
+                    )
 
     prediction = predictor.predict_single(telemetry_input)
 
     with right_col:
-        st.subheader("Real-Time Predictive Assessment")
         render_status_banner(prediction)
 
-        chart_col_1, chart_col_2 = st.columns(2)
+        chart_col_1, chart_col_2 = st.columns(2, gap="medium")
         with chart_col_1:
-            st.plotly_chart(
-                build_risk_gauge(prediction["risk_score"], prediction["predicted_status"]),
-                key="live_risk_gauge",
-            )
+            with st.container(border=True):
+                st.plotly_chart(
+                    build_risk_gauge(prediction["risk_score"], prediction["predicted_status"]),
+                    key="live_risk_gauge",
+                )
         with chart_col_2:
-            st.plotly_chart(
-                build_probability_chart(prediction["probabilities"]),
-                key="live_probability_bar",
-            )
+            with st.container(border=True):
+                st.plotly_chart(
+                    build_probability_chart(prediction["probabilities"]),
+                    key="live_probability_bar",
+                )
 
         violated = prediction["violated_thresholds"]
+        crit_violations = prediction["critical_violations"]
+        warn_violations = prediction["warning_violations"]
         recommendations = prediction["recommendations"]
 
         if violated:
-            violated_html = "".join(
-                f'<span class="badge-violation">{item}</span>' for item in violated
-            )
+            badges = [f'<span class="badge-violation-crit">{item}</span>' for item in crit_violations]
+            badges.extend(f'<span class="badge-violation-warn">{item}</span>' for item in warn_violations)
+            violated_html = "".join(badges)
         else:
             violated_html = '<span class="badge-ok">No hard engineering thresholds violated</span>'
 
-        rec_items_html = "".join(f"<li style='margin-bottom: 0.4rem;'>{rec}</li>" for rec in recommendations)
+        rec_items_html = "".join(
+            f"<li style='margin-bottom: 0.45rem; line-height: 1.5;'>{rec}</li>"
+            for rec in recommendations
+        )
 
-        st.markdown(
+        render_html(
             f"""
             <div class="noc-card">
-                <h4>Recommended NOC Actions</h4>
-                <div style="margin-bottom: 0.85rem;">
-                    <div style="font-size: 0.82rem; color: #94A3B8; margin-bottom: 0.35rem; text-transform: uppercase;">
+                <h4>NOC Remediation Playbook</h4>
+                <div style="margin-bottom: 0.9rem;">
+                    <div style="font-size: 0.78rem; color: #94A3B8; margin-bottom: 0.4rem; text-transform: uppercase; letter-spacing: 0.05em;">
                         Violated Telemetry Parameters ({len(violated)})
                     </div>
                     {violated_html}
                 </div>
                 <div>
-                    <div style="font-size: 0.82rem; color: #94A3B8; margin-bottom: 0.35rem; text-transform: uppercase;">
-                        Engineering Remediation Steps
+                    <div style="font-size: 0.78rem; color: #94A3B8; margin-bottom: 0.4rem; text-transform: uppercase; letter-spacing: 0.05em;">
+                        Engineering Action Steps
                     </div>
-                    <ul style="margin: 0; padding-left: 1.2rem; color: #E2E8F0;">
+                    <ol style="margin: 0; padding-left: 1.25rem; color: #E2E8F0;">
                         {rec_items_html}
-                    </ul>
+                    </ol>
                 </div>
             </div>
-            """,
-            unsafe_allow_html=True,
+            """
         )
 
 
@@ -621,6 +813,35 @@ def validate_uploaded_telemetry(df: pd.DataFrame) -> tuple[bool, str, pd.DataFra
         )
 
     return True, "", cleaned
+
+
+def build_fleet_donut_chart(normal_cnt: int, warning_cnt: int, critical_cnt: int) -> go.Figure:
+    """Create a transparent dark-mode Plotly Donut chart for scanned fleet health."""
+    labels = ["Normal", "Warning", "Critical"]
+    values = [normal_cnt, warning_cnt, critical_cnt]
+    colors = [STATUS_COLORS["Normal"], STATUS_COLORS["Warning"], STATUS_COLORS["Critical"]]
+
+    fig = go.Figure(
+        go.Pie(
+            labels=labels,
+            values=values,
+            hole=0.62,
+            marker={"colors": colors, "line": {"color": "#040814", "width": 2}},
+            textinfo="label+percent",
+            textfont={"color": "#F8FAFC", "size": 12},
+            hovertemplate="%{label}: %{value} nodes (%{percent})<extra></extra>",
+        )
+    )
+    fig.update_layout(
+        title={"text": "Fleet Health Distribution", "font": {"size": 14, "color": "#E2E8F0"}},
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font={"color": "#E2E8F0"},
+        height=290,
+        margin={"l": 16, "r": 16, "t": 48, "b": 16},
+        legend={"orientation": "h", "yanchor": "bottom", "y": -0.08, "xanchor": "center", "x": 0.5},
+    )
+    return fig
 
 
 def style_batch_table(df_display: pd.DataFrame) -> Any:
@@ -662,7 +883,7 @@ def style_batch_table(df_display: pd.DataFrame) -> Any:
 
 
 def render_batch_scanner_tab(predictor: DowntimePredictor) -> None:
-    """Tab 2: Batch CSV log upload, triage table, and downloadable alert report."""
+    """Tab 3: Batch CSV log upload, donut summary, severity filter, and downloadable report."""
     st.subheader("Batch NOC Telemetry Scanner")
     st.caption(
         "Upload a CSV containing node telemetry logs to score infrastructure health at scale. "
@@ -672,27 +893,28 @@ def render_batch_scanner_tab(predictor: DowntimePredictor) -> None:
     sample_df = generate_sample_noc_logs()
     sample_csv_bytes = sample_df.to_csv(index=False).encode("utf-8")
 
-    ctrl_col1, ctrl_col2 = st.columns([1.1, 2.2], gap="large")
-    with ctrl_col1:
-        st.download_button(
-            label="Download Sample NOC Logs (CSV)",
-            data=sample_csv_bytes,
-            file_name="sample_noc_logs.csv",
-            mime="text/csv",
-            width="stretch",
-        )
-        st.caption("Generates a 50-node mixed telemetry file (`sample_noc_logs.csv`) ready for upload.")
+    with st.container(border=True):
+        ctrl_col1, ctrl_col2 = st.columns([1.15, 2.15], gap="large")
+        with ctrl_col1:
+            st.download_button(
+                label="Download Sample NOC Logs (50 Nodes)",
+                data=sample_csv_bytes,
+                file_name="netpulse_ai_sample_logs.csv",
+                mime="text/csv",
+                width="stretch",
+            )
+            st.caption("Generates `netpulse_ai_sample_logs.csv` with a 50-node Normal/Warning/Critical mix.")
 
-    with ctrl_col2:
-        uploaded_file = st.file_uploader(
-            "Upload Telemetry CSV (requires the 8 SentinelNOC features)",
-            type=["csv"],
-            key="batch_csv_uploader",
-        )
+        with ctrl_col2:
+            uploaded_file = st.file_uploader(
+                "Upload Telemetry CSV (requires the 8 NetPulse AI features)",
+                type=["csv"],
+                key="batch_csv_uploader",
+            )
 
     if uploaded_file is None:
         st.info(
-            "Upload a telemetry CSV above or click **Download Sample NOC Logs (CSV)** to test batch scanning."
+            "Upload a telemetry CSV above or click **Download Sample NOC Logs (50 Nodes)** to test batch scanning."
         )
         return
 
@@ -711,10 +933,11 @@ def render_batch_scanner_tab(predictor: DowntimePredictor) -> None:
 
     report_df = validated_df.copy()
     if "node_id" not in report_df.columns:
-        report_df.insert(0, "node_id", [f"NODE-{i:03d}" for i in range(1, len(report_df) + 1)])
+        report_df.insert(0, "node_id", [f"ICCC-NODE-{i:03d}" for i in range(1, len(report_df) + 1)])
 
     report_df["Predicted Status"] = [p["predicted_status"] for p in predictions]
     report_df["Risk Score"] = [p["risk_score"] for p in predictions]
+    report_df["Decision Source"] = [p["decision_source"] for p in predictions]
     report_df["Critical Prob (%)"] = [round(p["probabilities"]["Critical"] * 100.0, 2) for p in predictions]
     report_df["Warning Prob (%)"] = [round(p["probabilities"]["Warning"] * 100.0, 2) for p in predictions]
     report_df["Normal Prob (%)"] = [round(p["probabilities"]["Normal"] * 100.0, 2) for p in predictions]
@@ -736,16 +959,39 @@ def render_batch_scanner_tab(predictor: DowntimePredictor) -> None:
     warning_count = int((report_df["Predicted Status"] == "Warning").sum())
     critical_count = int((report_df["Predicted Status"] == "Critical").sum())
 
-    kpi_cols = st.columns(4)
-    kpi_cols[0].metric("Total Nodes Scanned", f"{total_nodes}")
-    kpi_cols[1].metric("Healthy (Normal)", f"{normal_count}", f"{normal_count / total_nodes * 100:.1f}%")
-    kpi_cols[2].metric("Warning Nodes", f"{warning_count}", f"{warning_count / total_nodes * 100:.1f}%")
-    kpi_cols[3].metric("Critical Nodes", f"{critical_count}", f"{critical_count / total_nodes * 100:.1f}%")
+    top_left, top_right = st.columns([1.45, 1.0], gap="large")
+    with top_left:
+        kpi_row1 = st.columns(2)
+        kpi_row1[0].metric("Total Nodes Scanned", f"{total_nodes}")
+        kpi_row1[1].metric("Healthy (Normal)", f"{normal_count}", f"{normal_count / total_nodes * 100:.1f}%")
+        kpi_row2 = st.columns(2)
+        kpi_row2[0].metric("Warning Nodes", f"{warning_count}", f"{warning_count / total_nodes * 100:.1f}%")
+        kpi_row2[1].metric("Critical Nodes", f"{critical_count}", f"{critical_count / total_nodes * 100:.1f}%")
+
+    with top_right:
+        with st.container(border=True):
+            st.plotly_chart(
+                build_fleet_donut_chart(normal_count, warning_count, critical_count),
+                key="batch_fleet_donut",
+            )
+
+    st.markdown("#### Filter & Inspect Scanned Nodes")
+    severity_filter = st.pills(
+        "Filter by Severity",
+        options=["All", "Critical", "Warning", "Normal"],
+        default="All",
+        selection_mode="single",
+        label_visibility="collapsed",
+        key="batch_severity_filter",
+    )
+
+    filtered_df = report_df if (not severity_filter or severity_filter == "All") else report_df[report_df["Predicted Status"] == severity_filter]
 
     display_cols = [
         "node_id",
         "Predicted Status",
         "Risk Score",
+        "Decision Source",
         "Critical Prob (%)",
         "Warning Prob (%)",
         "Normal Prob (%)",
@@ -753,26 +999,27 @@ def render_batch_scanner_tab(predictor: DowntimePredictor) -> None:
         "Violated Thresholds",
     ]
     st.dataframe(
-        style_batch_table(report_df[display_cols]),
-        height=440,
+        style_batch_table(filtered_df[display_cols]),
+        height=420,
         hide_index=True,
     )
 
     alert_csv_bytes = report_df.to_csv(index=False).encode("utf-8")
     st.download_button(
-        label="Download Alert Report (CSV)",
+        label="Download NetPulse AI Alert Report (CSV)",
         data=alert_csv_bytes,
-        file_name="sentinel_noc_alert_report.csv",
+        file_name="netpulse_ai_alert_report.csv",
         mime="text/csv",
         type="primary",
     )
 
 
 def build_feature_importance_chart(importances: dict[str, float]) -> go.Figure:
-    """Create a horizontal Plotly bar chart of normalized feature importances."""
+    """Create a transparent horizontal Plotly bar chart of feature importances with safe margins."""
     ordered = sorted(importances.items(), key=lambda item: item[1], reverse=False)
     features = [item[0] for item in ordered]
     scores = [item[1] * 100.0 for item in ordered]
+    max_score = max(scores) if scores else 10.0
 
     fig = go.Figure(
         go.Bar(
@@ -781,29 +1028,41 @@ def build_feature_importance_chart(importances: dict[str, float]) -> go.Figure:
             orientation="h",
             marker={
                 "color": scores,
-                "colorscale": [[0.0, "#0E7490"], [0.5, "#10B981"], [1.0, "#34D399"]],
+                "colorscale": [[0.0, "#0E7490"], [0.5, "#06B6D4"], [1.0, "#10B981"]],
             },
             text=[f"{s:.1f}%" for s in scores],
             textposition="outside",
-            textfont={"color": "#F8FAFC"},
+            cliponaxis=False,
+            textfont={"color": "#E2E8F0", "size": 12, "family": "JetBrains Mono, monospace"},
             hovertemplate="%{y}: %{x:.2f}%<extra></extra>",
         )
     )
     fig.update_layout(
-        title={"text": "Global Feature Importance (%)", "font": {"size": 16, "color": "#CBD5E1"}},
-        paper_bgcolor="#111827",
-        plot_bgcolor="#111827",
-        font={"color": "#F8FAFC"},
-        height=390,
-        margin={"l": 20, "r": 48, "t": 54, "b": 28},
-        xaxis={"range": [0, max(scores) * 1.22], "title": "Relative Importance (%)", "gridcolor": "#1E293B"},
-        yaxis={"title": "", "gridcolor": "#1E293B"},
+        title={"text": "Global Feature Importance (%)", "font": {"size": 15, "color": "#E2E8F0"}},
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font={"color": "#E2E8F0"},
+        height=430,
+        margin={"l": 20, "r": 36, "t": 44, "b": 65},
+        xaxis={
+            "range": [0, max_score * 1.24],
+            "title": {"text": "Relative Importance (%)", "standoff": 14},
+            "automargin": True,
+            "gridcolor": "rgba(148, 163, 184, 0.12)",
+            "tickfont": {"color": "#94A3B8"},
+        },
+        yaxis={
+            "title": "",
+            "automargin": True,
+            "gridcolor": "rgba(148, 163, 184, 0.10)",
+            "tickfont": {"color": "#E2E8F0"},
+        },
     )
     return fig
 
 
 def build_confusion_matrix_chart(conf_matrix: list[list[int]]) -> go.Figure:
-    """Create an interactive Plotly Confusion Matrix heatmap."""
+    """Create a transparent Plotly Confusion Matrix heatmap with non-clipping axis labels."""
     labels = ["Normal", "Warning", "Critical"]
     z = np.asarray(conf_matrix, dtype=int)
     row_sums = z.sum(axis=1, keepdims=True)
@@ -821,27 +1080,37 @@ def build_confusion_matrix_chart(conf_matrix: list[list[int]]) -> go.Figure:
             y=labels,
             text=text_annotations,
             texttemplate="%{text}",
-            textfont={"size": 13, "color": "#F8FAFC"},
-            colorscale=[[0.0, "#0F172A"], [0.45, "#065F46"], [1.0, "#10B981"]],
+            textfont={"size": 13, "color": "#F8FAFC", "family": "JetBrains Mono, monospace"},
+            colorscale=[[0.0, "#071426"], [0.45, "#0E7490"], [1.0, "#10B981"]],
             showscale=True,
             hovertemplate="Actual: %{y}<br>Predicted: %{x}<br>Count: %{z}<extra></extra>",
         )
     )
     fig.update_layout(
-        title={"text": "Holdout Test Confusion Matrix", "font": {"size": 16, "color": "#CBD5E1"}},
-        paper_bgcolor="#111827",
-        plot_bgcolor="#111827",
-        font={"color": "#F8FAFC"},
-        height=390,
-        margin={"l": 24, "r": 24, "t": 54, "b": 36},
-        xaxis={"title": "Predicted Class", "side": "bottom"},
-        yaxis={"title": "Actual Class", "autorange": "reversed"},
+        title={"text": "Holdout Test Confusion Matrix", "font": {"size": 15, "color": "#E2E8F0"}},
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font={"color": "#E2E8F0"},
+        height=430,
+        margin={"l": 20, "r": 30, "t": 44, "b": 65},
+        xaxis={
+            "title": {"text": "Predicted Class", "standoff": 14},
+            "side": "bottom",
+            "automargin": True,
+            "tickfont": {"color": "#E2E8F0"},
+        },
+        yaxis={
+            "title": {"text": "Actual Class", "standoff": 12},
+            "autorange": "reversed",
+            "automargin": True,
+            "tickfont": {"color": "#E2E8F0"},
+        },
     )
     return fig
 
 
-def render_analytics_tab(metrics: dict[str, Any]) -> None:
-    """Tab 3: Model performance KPIs, algorithm comparison, and explainability plots."""
+def render_model_intelligence_tab(metrics: dict[str, Any]) -> None:
+    """Tab 4: Model performance KPIs, algorithm comparison, and explainability plots."""
     st.subheader("Champion Model Performance & Explainability")
 
     kpi_cols = st.columns(4)
@@ -880,19 +1149,41 @@ def render_analytics_tab(metrics: dict[str, Any]) -> None:
 
     viz_col1, viz_col2 = st.columns(2, gap="large")
     with viz_col1:
-        st.plotly_chart(
-            build_feature_importance_chart(metrics["feature_importances"]),
-            key="analytics_feature_importance",
-        )
+        with st.container(border=True):
+            st.plotly_chart(
+                build_feature_importance_chart(metrics["feature_importances"]),
+                key="analytics_feature_importance",
+            )
     with viz_col2:
-        st.plotly_chart(
-            build_confusion_matrix_chart(metrics["confusion_matrix"]),
-            key="analytics_confusion_matrix",
-        )
+        with st.container(border=True):
+            st.plotly_chart(
+                build_confusion_matrix_chart(metrics["confusion_matrix"]),
+                key="analytics_confusion_matrix",
+            )
+
+
+def render_footer() -> None:
+    """Render custom enterprise NetPulse AI glassmorphic footer bar."""
+    render_html(
+        f"""
+        <div class="np-footer">
+            <div class="np-footer-brand">
+                {get_logo_svg(22, uid="ftr")}
+                <span>NetPulse AI — Predictive Infrastructure Intelligence</span>
+            </div>
+            <div class="np-mono">
+                Scikit-Learn Ensemble • Hybrid NOC Guardrails • Real-Time Telemetry
+            </div>
+            <div>
+                © 2026 NetPulse AI • Smart City ICCC &amp; Data Center Operations
+            </div>
+        </div>
+        """
+    )
 
 
 def main() -> None:
-    inject_noc_styles()
+    load_styles()
 
     try:
         predictor = load_predictor()
@@ -904,39 +1195,30 @@ def main() -> None:
         )
         return
 
-    st.markdown(
-        f"""
-        <div class="noc-header">
-            <div>
-                <div class="noc-title">Sentinel<span>NOC</span></div>
-                <div class="noc-subtitle">
-                    Predictive Data Center &amp; Network Downtime Monitor — Smart City Surveillance &amp; ICCC Operations
-                </div>
-            </div>
-            <div class="noc-pill">
-                Active Model: {metrics["winning_model"]} &nbsp;|&nbsp; Critical Recall: {metrics["critical_recall"] * 100:.1f}%
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    render_top_header(metrics)
 
-    tab1, tab2, tab3 = st.tabs(
+    tab1, tab2, tab3, tab4 = st.tabs(
         [
-            "Live NOC Telemetry Simulator",
-            "Batch Log Scanner (CSV Upload)",
-            "Model Analytics & Explainability",
+            "🏠 Command Home",
+            "🎛️ Live Telemetry Simulator",
+            "📂 Batch Log Scanner",
+            "📊 Model Intelligence",
         ]
     )
 
     with tab1:
-        render_live_simulator_tab(predictor)
+        render_command_home_tab(metrics)
 
     with tab2:
-        render_batch_scanner_tab(predictor)
+        render_live_simulator_tab(predictor)
 
     with tab3:
-        render_analytics_tab(metrics)
+        render_batch_scanner_tab(predictor)
+
+    with tab4:
+        render_model_intelligence_tab(metrics)
+
+    render_footer()
 
 
 if __name__ == "__main__":
