@@ -1,0 +1,119 @@
+{
+  "winning_model": "ExtraTreesClassifier",
+  "model_size_mb": 4.032,
+  "feature_columns": [
+    "cpu_usage_pct",
+    "memory_usage_pct",
+    "server_temp_c",
+    "bandwidth_util_pct",
+    "packet_loss_pct",
+    "network_latency_ms",
+    "active_camera_streams",
+    "ups_load_pct"
+  ],
+  "status_labels": {
+    "0": "Normal",
+    "1": "Warning",
+    "2": "Critical"
+  },
+  "dataset_rows": 12000,
+  "train_rows": 9600,
+  "test_rows": 2400,
+  "accuracy": 0.9513,
+  "precision_macro": 0.9396,
+  "recall_macro": 0.954,
+  "macro_f1": 0.9461,
+  "critical_recall": 0.9708,
+  "classification_report": {
+    "Normal": {
+      "precision": 0.9897151898734177,
+      "recall": 0.9477272727272728,
+      "f1-score": 0.968266253869969,
+      "support": 1320.0
+    },
+    "Warning": {
+      "precision": 0.8721109399075501,
+      "recall": 0.9433333333333334,
+      "f1-score": 0.9063250600480385,
+      "support": 600.0
+    },
+    "Critical": {
+      "precision": 0.9568788501026694,
+      "recall": 0.9708333333333333,
+      "f1-score": 0.9638055842812823,
+      "support": 480.0
+    },
+    "accuracy": 0.95125,
+    "macro avg": {
+      "precision": 0.939568326627879,
+      "recall": 0.9539646464646464,
+      "f1-score": 0.9461322993997632,
+      "support": 2400.0
+    },
+    "weighted avg": {
+      "precision": 0.9537468594278012,
+      "recall": 0.95125,
+      "f1-score": 0.9518888214967489,
+      "support": 2400.0
+    }
+  },
+  "confusion_matrix": [
+    [
+      1251,
+      69,
+      0
+    ],
+    [
+      13,
+      566,
+      21
+    ],
+    [
+      0,
+      14,
+      466
+    ]
+  ],
+  "feature_importances": {
+    "server_temp_c": 0.1903,
+    "cpu_usage_pct": 0.1731,
+    "ups_load_pct": 0.1524,
+    "active_camera_streams": 0.1263,
+    "bandwidth_util_pct": 0.1204,
+    "memory_usage_pct": 0.1191,
+    "network_latency_ms": 0.0646,
+    "packet_loss_pct": 0.0539
+  },
+  "model_comparison": [
+    {
+      "model": "RandomForestClassifier",
+      "cv_accuracy": 0.9599,
+      "cv_macro_f1": 0.9545,
+      "cv_critical_recall": 0.9646,
+      "cv_selection_score": 0.9595,
+      "test_accuracy": 0.9579,
+      "test_macro_f1": 0.9507,
+      "test_critical_recall": 0.9688
+    },
+    {
+      "model": "ExtraTreesClassifier",
+      "cv_accuracy": 0.9587,
+      "cv_macro_f1": 0.9553,
+      "cv_critical_recall": 0.9698,
+      "cv_selection_score": 0.9625,
+      "test_accuracy": 0.9513,
+      "test_macro_f1": 0.9461,
+      "test_critical_recall": 0.9708
+    },
+    {
+      "model": "HistGradientBoostingClassifier",
+      "cv_accuracy": 0.9593,
+      "cv_macro_f1": 0.9538,
+      "cv_critical_recall": 0.9661,
+      "cv_selection_score": 0.96,
+      "test_accuracy": 0.9554,
+      "test_macro_f1": 0.9482,
+      "test_critical_recall": 0.9667
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Python caches & bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Testing caches
+.pytest_cache/
+.coverage
+htmlcov/
+
+# OS & environment files
+.DS_Store
+Thumbs.db
+.env
+.env.*
+
+# Keep serialized model, metrics, and telemetry dataset tracked for instant cloud boot:
+!models/downtime_model.joblib
+!models/metrics.json
+!data/telemetry_data.csv
