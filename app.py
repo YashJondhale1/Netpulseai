@@ -823,7 +823,7 @@ def render_incident_report_section(
 def render_live_simulator_tab(
     predictor: DowntimePredictor,
     gemini_assistant: NetPulseGeminiAssistant,
-) -> tuple[dict[str, float | int], dict[str, Any]]:
+) -> None:
     """Tab 2: Interactive telemetry simulator with presets, grouped sliders, and diagnostics."""
     initialize_simulator_state()
     sync_preset_state_with_sliders()
@@ -929,15 +929,10 @@ def render_live_simulator_tab(
                     </ol>
                 </div>
             </div>
-            <div class="np-ai-tip">
-                💬 Need a simple Marathi/English explanation? Open the <strong>🤖 AI NOC Assistant</strong> tab — live numbers are synced automatically.
-            </div>
             """
         )
 
         render_incident_report_section(telemetry_input, prediction, gemini_assistant)
-
-    return telemetry_input, prediction
 
 
 def validate_uploaded_telemetry(df: pd.DataFrame) -> tuple[bool, str, pd.DataFrame]:
@@ -1319,150 +1314,6 @@ def render_model_intelligence_tab(metrics: dict[str, Any]) -> None:
             )
 
 
-def _queue_noc_starter_prompt(prompt_text: str) -> None:
-    """Callback queuing a one-click starter prompt for Tab 5 AI NOC Assistant."""
-    st.session_state["queued_noc_prompt"] = prompt_text
-
-
-def _clear_noc_chat_history() -> None:
-    """Callback clearing the live NOC Assistant conversation history."""
-    st.session_state["noc_chat_history"] = []
-    st.session_state.pop("queued_noc_prompt", None)
-
-
-def render_ai_assistant_tab(
-    gemini_assistant: NetPulseGeminiAssistant,
-    telemetry_input: dict[str, Any],
-    prediction: dict[str, Any],
-) -> None:
-    """Tab 5: Dedicated Marathi / English AI NOC Co-Pilot synced with Tab 2 live telemetry."""
-    if "noc_chat_history" not in st.session_state:
-        st.session_state["noc_chat_history"] = []
-
-    col_ctx, col_chat = st.columns([0.32, 0.68], gap="large")
-
-    with col_ctx:
-        with st.container(border=True):
-            render_html(
-                """
-                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.4rem; margin-bottom:0.75rem;">
-                    <span style="font-weight:700; font-size:1rem; color:#F8FAFC;">📡 Live Synced Telemetry Context</span>
-                    <span class="np-sync-badge"><span class="live-dot"></span>SYNCED WITH SIMULATOR</span>
-                </div>
-                """
-            )
-            status = prediction["predicted_status"]
-            risk_score = prediction["risk_score"]
-            status_color = STATUS_COLORS[status]
-            banner_cls = "status-normal" if status == "Normal" else ("status-warning" if status == "Warning" else "status-critical")
-            banner_label = "HEALTHY" if status == "Normal" else ("WARNING" if status == "Warning" else "CRITICAL")
-
-            render_html(
-                f"""
-                <div class="status-banner {banner_cls}" style="padding:0.8rem 1rem; margin-bottom:0.75rem;">
-                    <div>
-                        <div style="font-size:0.72rem; color:#94A3B8; text-transform:uppercase;">Live Status</div>
-                        <div class="np-mono" style="font-size:1.15rem; font-weight:800; color:{status_color};">{banner_label}</div>
-                    </div>
-                    <div style="text-align:right;">
-                        <div style="font-size:0.72rem; color:#94A3B8; text-transform:uppercase;">Risk Score</div>
-                        <div class="np-mono" style="font-size:1.1rem; font-weight:800; color:{status_color};">{risk_score:.1f} / 100</div>
-                    </div>
-                </div>
-                """
-            )
-
-            kv_rows = [
-                ("CPU Usage", f"{float(telemetry_input['cpu_usage_pct']):.1f}%"),
-                ("Memory Usage", f"{float(telemetry_input['memory_usage_pct']):.1f}%"),
-                ("Server Temp", f"{float(telemetry_input['server_temp_c']):.1f}°C"),
-                ("Bandwidth Util", f"{float(telemetry_input['bandwidth_util_pct']):.1f}%"),
-                ("Packet Loss", f"{float(telemetry_input['packet_loss_pct']):.2f}%"),
-                ("Latency", f"{float(telemetry_input['network_latency_ms']):.1f} ms"),
-                ("RTSP Streams", f"{int(telemetry_input['active_camera_streams'])}"),
-                ("UPS Load", f"{float(telemetry_input['ups_load_pct']):.1f}%"),
-            ]
-            kv_html = "".join(
-                f'<div class="np-telemetry-kv"><span style="color:#94A3B8;">{k}</span><span class="np-mono" style="color:#F8FAFC; font-weight:600;">{v}</span></div>'
-                for k, v in kv_rows
-            )
-            render_html(f'<div style="margin-bottom:0.8rem;">{kv_html}</div>')
-
-            st.button(
-                "🗑️ Clear Chat",
-                key="clear_noc_chat_btn",
-                on_click=_clear_noc_chat_history,
-                width="stretch",
-            )
-
-    with col_chat:
-        with st.container(border=True):
-            st.markdown("#### 💬 NetPulse AI Co-Pilot (Marathi / English)")
-            if not gemini_assistant.is_configured:
-                render_html(
-                    '<div class="np-amber-notice" style="margin-bottom:0.75rem;">Gemini API key not configured. Add <code>GEMINI_API_KEY</code> to <code>.env</code> or Streamlit Secrets to enable live AI replies.</div>'
-                )
-
-            starter_prompts = [
-                "Ha alert ka alay? Sopya Marathit samjav",
-                "Junior technician sathi step-by-step fix sang",
-                "Explain current risk & business impact in English",
-                "Boss sathi 3-line WhatsApp status update lihun de",
-            ]
-            row1_col1, row1_col2 = st.columns(2, gap="small")
-            row2_col1, row2_col2 = st.columns(2, gap="small")
-            starter_slots = [row1_col1, row1_col2, row2_col1, row2_col2]
-            for idx, (slot, prompt_text) in enumerate(zip(starter_slots, starter_prompts)):
-                with slot:
-                    st.button(
-                        prompt_text,
-                        key=f"noc_starter_btn_{idx}",
-                        on_click=_queue_noc_starter_prompt,
-                        args=(prompt_text,),
-                        width="stretch",
-                    )
-
-            queued_prompt = st.session_state.pop("queued_noc_prompt", None)
-            if queued_prompt:
-                prior_history = list(st.session_state["noc_chat_history"])
-                with st.spinner("NetPulse AI Co-Pilot is analyzing live telemetry..."):
-                    ai_reply = gemini_assistant.chat_noc_assistant(
-                        user_message=queued_prompt,
-                        chat_history=prior_history,
-                        telemetry=telemetry_input,
-                        prediction=prediction,
-                    )
-                st.session_state["noc_chat_history"].append({"role": "user", "content": queued_prompt})
-                st.session_state["noc_chat_history"].append({"role": "assistant", "content": ai_reply})
-
-            if not st.session_state["noc_chat_history"]:
-                st.caption("Ask anything about the live telemetry state in Marathi, Romanized Marathi, or English.")
-
-            for msg in st.session_state["noc_chat_history"]:
-                with st.chat_message(msg["role"]):
-                    st.markdown(msg["content"])
-
-            user_typed = st.chat_input(
-                "Vichara Marathi, Hinglish kiva English madhe...",
-                key="noc_copilot_chat_input",
-            )
-            if user_typed:
-                with st.chat_message("user"):
-                    st.markdown(user_typed)
-                prior_history = list(st.session_state["noc_chat_history"])
-                with st.chat_message("assistant"):
-                    with st.spinner("NetPulse AI Co-Pilot is analyzing live telemetry..."):
-                        ai_reply = gemini_assistant.chat_noc_assistant(
-                            user_message=user_typed,
-                            chat_history=prior_history,
-                            telemetry=telemetry_input,
-                            prediction=prediction,
-                        )
-                    st.markdown(ai_reply)
-                st.session_state["noc_chat_history"].append({"role": "user", "content": user_typed})
-                st.session_state["noc_chat_history"].append({"role": "assistant", "content": ai_reply})
-
-
 def render_footer() -> None:
     """Render custom enterprise NetPulse AI glassmorphic footer bar."""
     render_html(
@@ -1499,13 +1350,12 @@ def main() -> None:
     gemini_assistant = load_gemini_assistant()
     render_top_header(metrics, gemini_assistant)
 
-    tab1, tab2, tab3, tab4, tab5 = st.tabs(
+    tab1, tab2, tab3, tab4 = st.tabs(
         [
             "🏠 Command Home",
             "🎛️ Live Telemetry Simulator",
             "📂 Batch Log Scanner",
             "📊 Model Intelligence",
-            "🤖 AI NOC Assistant",
         ]
     )
 
@@ -1513,16 +1363,13 @@ def main() -> None:
         render_command_home_tab(metrics)
 
     with tab2:
-        live_telemetry, live_prediction = render_live_simulator_tab(predictor, gemini_assistant)
+        render_live_simulator_tab(predictor, gemini_assistant)
 
     with tab3:
         render_batch_scanner_tab(predictor)
 
     with tab4:
         render_model_intelligence_tab(metrics)
-
-    with tab5:
-        render_ai_assistant_tab(gemini_assistant, live_telemetry, live_prediction)
 
     render_footer()
 

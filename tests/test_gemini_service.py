@@ -58,15 +58,6 @@ def test_missing_api_key_fails_gracefully() -> None:
     assert report["incident_id"].startswith("INC-")
     assert "GEMINI_API_KEY" in report["error"]
 
-    reply = assistant.chat_noc_assistant(
-        user_message="Ha alert ka alay?",
-        chat_history=[],
-        telemetry=SAMPLE_TELEMETRY,
-        prediction=SAMPLE_PREDICTION,
-    )
-    assert isinstance(reply, str)
-    assert "GEMINI_API_KEY" in reply
-
 
 def test_aq_key_routes_to_vertex_with_safe_fallback() -> None:
     """AQ. keys attempt vertexai=True first and safely fall back to standard client."""
@@ -89,8 +80,8 @@ def test_aq_key_routes_to_vertex_with_safe_fallback() -> None:
         assert mock_client.call_args_list[1].kwargs == {"api_key": "AQ.test-vertex-key"}
 
 
-def test_report_and_chat_prompts_include_live_telemetry_and_risk_score() -> None:
-    """Report and chat requests inject exact live telemetry values and Risk Score."""
+def test_report_prompt_includes_live_telemetry_and_risk_score() -> None:
+    """Report requests inject exact live telemetry values and Risk Score."""
     mock_client = MagicMock()
     mock_payload = {
         "report_markdown": "### Executive Summary\nRack thermal & packet loss breach detected.",
@@ -119,25 +110,3 @@ def test_report_and_chat_prompts_include_live_telemetry_and_risk_score() -> None
     assert "270.00 ms" in report_prompt
     assert "96.80 / 100" in report_prompt
     assert "Amit Deshmukh" in report_prompt
-
-    # Verify chat assistant injects live telemetry & Risk Score into system_instruction
-    mock_client.models.generate_content.reset_mock()
-    mock_client.models.generate_content.return_value = SimpleNamespace(
-        text="Tumcha Server Rack Temperature 85.50°C var gelay."
-    )
-
-    chat_reply = assistant.chat_noc_assistant(
-        user_message="Ha alert ka alay? Sopya Marathit samjav",
-        chat_history=[{"role": "user", "content": "Status kay ahe?"}, {"role": "assistant", "content": "Critical ahe."}],
-        telemetry=SAMPLE_TELEMETRY,
-        prediction=SAMPLE_PREDICTION,
-    )
-
-    assert "85.50°C" in chat_reply
-    chat_call = mock_client.models.generate_content.call_args.kwargs
-    sys_instruction = str(chat_call["config"].system_instruction)
-    assert "85.50°C" in sys_instruction
-    assert "11.00%" in sys_instruction
-    assert "270.00 ms" in sys_instruction
-    assert "96.80 / 100" in sys_instruction
-    assert "Romanized Marathi" in sys_instruction

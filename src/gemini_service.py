@@ -1,4 +1,4 @@
-"""Google Gemini AI integration for NetPulse AI (Executive Incident Reports & NOC Co-Pilot)."""
+"""Google Gemini AI integration for NetPulse AI Executive Incident Reports & Manager Escalation."""
 
 from __future__ import annotations
 
@@ -114,7 +114,7 @@ def _format_telemetry_snapshot(telemetry: dict[str, Any], prediction: dict[str, 
 
 
 class NetPulseGeminiAssistant:
-    """Wrapper around official google-genai SDK for NOC incident reporting and multilingual chat."""
+    """Wrapper around official google-genai SDK for NOC incident reporting & manager escalation."""
 
     def __init__(self, api_key: str | None = None) -> None:
         self.api_key = api_key if api_key is not None else resolve_gemini_api_key()
@@ -279,65 +279,3 @@ class NetPulseGeminiAssistant:
                     "Please verify your API key/quota; core ML diagnostics remain fully active."
                 ),
             }
-
-    def chat_noc_assistant(
-        self,
-        user_message: str,
-        chat_history: list[dict[str, str]],
-        telemetry: dict[str, Any],
-        prediction: dict[str, Any],
-    ) -> str:
-        """Respond to NOC operator questions in Marathi, Romanized Marathi, or English."""
-        if not self.is_configured:
-            return (
-                "⚠️ **Gemini AI Key Needed:** Add `GEMINI_API_KEY` to `.env` or Streamlit Secrets to chat with the "
-                "NetPulse AI Co-Pilot. Live ML predictions and NOC Playbook steps remain 100% active."
-            )
-
-        snapshot = _format_telemetry_snapshot(telemetry, prediction)
-        system_instruction = (
-            "You are the NetPulse AI NOC Co-Pilot supporting Smart City ICCC & Data Center operators.\n"
-            "Always base your explanation strictly on the LIVE TELEMETRY SNAPSHOT below—do not invent numbers.\n\n"
-            f"{snapshot}\n\n"
-            "LANGUAGE MATCHING RULE (CRITICAL):\n"
-            "- If the operator writes in Marathi (Devanagari script), reply in clear, simple everyday Marathi.\n"
-            "- If the operator writes in Romanized Marathi / Hinglish (e.g., 'Ha alert ka alay? Sopya Marathit samjav', "
-            "'Junior technician sathi step-by-step fix sang'), reply in clear, friendly Romanized Marathi.\n"
-            "- If the operator writes in English, reply in crisp technical/plain English.\n\n"
-            "RESPONSE STYLE:\n"
-            "- Keep answers practical, structured with short bullet points, and cite the exact live numbers "
-            "(for example: 'Server Rack Temperature 85.5°C var gelay jo 82°C chya safe limit peksha jasta ahe')."
-        )
-
-        contents: list[types.Content] = []
-        for turn in chat_history[-8:]:
-            role = "user" if turn.get("role") == "user" else "model"
-            msg_text = str(turn.get("content", "")).strip()
-            if msg_text:
-                contents.append(
-                    types.Content(
-                        role=role,
-                        parts=[types.Part.from_text(text=msg_text)],
-                    )
-                )
-
-        contents.append(
-            types.Content(
-                role="user",
-                parts=[types.Part.from_text(text=user_message.strip())],
-            )
-        )
-
-        config = types.GenerateContentConfig(
-            system_instruction=system_instruction,
-            temperature=0.35,
-        )
-
-        try:
-            reply_text, _ = self._generate_with_fallback(contents=contents, config=config)
-            return reply_text
-        except Exception as exc:
-            return (
-                f"⚠️ **Gemini AI Temporarily Unavailable** (`{type(exc).__name__}: {exc}`). "
-                "Please check your API key or quota; all ML telemetry diagnostics remain active."
-            )
