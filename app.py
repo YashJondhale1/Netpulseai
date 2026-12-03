@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
+import html
 import json
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from src.gemini_service import NetPulseGeminiAssistant
 from src.predictor import DowntimePredictor, FEATURE_COLUMNS
 
 
@@ -276,6 +280,12 @@ def load_predictor() -> DowntimePredictor:
     return DowntimePredictor()
 
 
+@st.cache_resource
+def load_gemini_assistant() -> NetPulseGeminiAssistant:
+    """Initialize the NetPulse Gemini AI service once per server session."""
+    return NetPulseGeminiAssistant()
+
+
 @st.cache_data
 def load_metrics() -> dict[str, Any]:
     """Load model evaluation metrics exported during training."""
@@ -387,9 +397,14 @@ def apply_preset(preset_name: str) -> None:
         st.session_state[col] = val
 
 
-def render_top_header(metrics: dict[str, Any]) -> None:
+def render_top_header(metrics: dict[str, Any], gemini_assistant: NetPulseGeminiAssistant) -> None:
     """Render sticky top glassmorphic enterprise header bar."""
     accuracy_pct = metrics["accuracy"] * 100.0
+    if gemini_assistant.is_configured:
+        status_pill_html = '<div class="np-pill np-pill-live"><span class="live-dot"></span>ML + GEMINI AI LIVE</div>'
+    else:
+        status_pill_html = '<div class="np-pill np-pill-warn"><span class="amber-dot"></span>ML ACTIVE (AI KEY NEEDED)</div>'
+
     render_html(
         f"""
         <div class="np-topbar">
@@ -401,7 +416,7 @@ def render_top_header(metrics: dict[str, Any]) -> None:
                 </div>
             </div>
             <div class="np-header-pills">
-                <div class="np-pill np-pill-live"><span class="live-dot"></span>LIVE AI ENGINE</div>
+                {status_pill_html}
                 <div class="np-pill np-pill-acc">ACCURACY: {accuracy_pct:.1f}%</div>
                 <div class="np-pill np-pill-cluster">CLUSTER: ICCC-CORE-01</div>
             </div>
@@ -673,7 +688,142 @@ def render_status_banner(prediction: dict[str, Any]) -> None:
     )
 
 
-def render_live_simulator_tab(predictor: DowntimePredictor) -> None:
+def _compute_report_cache_key(
+    telemetry: dict[str, Any],
+    prediction: dict[str, Any],
+    manager_name: str,
+    cluster_id: str,
+) -> str:
+    """Build deterministic session cache key for generated Gemini incident reports."""
+    payload = {
+        "telemetry": {k: float(telemetry[k]) for k in FEATURE_COLUMNS},
+        "status": prediction["predicted_status"],
+        "risk_score": prediction["risk_score"],
+        "manager": manager_name.strip(),
+        "cluster": cluster_id.strip(),
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def render_incident_report_section(
+    telemetry_input: dict[str, Any],
+    prediction: dict[str, Any],
+    gemini_assistant: NetPulseGeminiAssistant,
+) -> None:
+    """Feature 1: On-demand Gemini Executive Incident Report & Manager Email inside Tab 2."""
+    status = prediction["predicted_status"]
+    btn_accent = {
+        "Critical": ("rgba(239, 68, 68, 0.24)", "rgba(239, 68, 68, 0.72)", "#FECACA"),
+        "Warning": ("rgba(245, 158, 11, 0.22)", "rgba(245, 158, 11, 0.70)", "#FDE68A"),
+        "Normal": ("rgba(6, 182, 212, 0.20)", "rgba(6, 182, 212, 0.65)", "#CFFAFE"),
+    }[status]
+    st.markdown(
+        f"<style>.st-key-generate_incident_report_btn button{{background:{btn_accent[0]} !important;border:1px solid {btn_accent[1]} !important;color:{btn_accent[2]} !important;font-weight:700 !important;}}</style>",
+        unsafe_allow_html=True,
+    )
+
+    render_html('<div class="np-incident-section"></div>')
+    with st.container(border=True):
+        st.markdown("#### ⚡ Executive Incident Report & Manager Email")
+        ctrl_col1, ctrl_col2 = st.columns(2, gap="medium")
+        with ctrl_col1:
+            manager_name = st.text_input(
+                "Recipient / Manager Name",
+                value="NOC Operations Manager",
+                key="report_manager_name",
+            )
+        with ctrl_col2:
+            cluster_id = st.text_input(
+                "Cluster / Site ID",
+                value="ICCC-CORE-01",
+                key="report_cluster_id",
+            )
+
+        generate_clicked = st.button(
+            "📋 Generate Incident Report & Manager Email",
+            key="generate_incident_report_btn",
+            width="stretch",
+        )
+
+        if "incident_reports_cache" not in st.session_state:
+            st.session_state["incident_reports_cache"] = {}
+
+        cache_key = _compute_report_cache_key(telemetry_input, prediction, manager_name, cluster_id)
+        if generate_clicked:
+            with st.spinner("Generating executive report & escalation email with Gemini AI..."):
+                report_result = gemini_assistant.generate_incident_report_and_email(
+                    telemetry=telemetry_input,
+                    prediction=prediction,
+                    manager_name=manager_name,
+                    cluster_id=cluster_id,
+                )
+            st.session_state["incident_reports_cache"][cache_key] = report_result
+
+        cached_report = st.session_state["incident_reports_cache"].get(cache_key)
+        if not cached_report:
+            st.caption("Click above to generate a live AI executive incident brief and ready-to-send manager escalation email.")
+            return
+
+        if not cached_report.get("ok"):
+            safe_err = html.escape(str(cached_report.get("error", "Gemini AI unavailable.")))
+            render_html(f'<div class="np-amber-notice">{safe_err}</div>')
+            return
+
+        inc_id = html.escape(str(cached_report["incident_id"]))
+        severity = html.escape(str(cached_report["severity"]))
+        generated_at = html.escape(str(cached_report["generated_at"]))
+        sev_cls = "np-sev-p1" if "P1" in severity else ("np-sev-p2" if "P2" in severity else "np-sev-p3")
+
+        render_html(
+            f"""
+            <div class="np-incident-header">
+                <div style="display:flex; align-items:center; gap:0.55rem; flex-wrap:wrap;">
+                    <span class="np-inc-id">{inc_id}</span>
+                    <span class="{sev_cls}">{severity}</span>
+                </div>
+                <span class="np-mono" style="font-size:0.78rem; color:#94A3B8;">Generated: {generated_at}</span>
+            </div>
+            """
+        )
+
+        subtab_report, subtab_email = st.tabs(["📄 Formal Incident Report", "✉️ Ready-to-Send Manager Email"])
+        with subtab_report:
+            with st.container(border=True):
+                st.markdown(cached_report["report_markdown"])
+            st.download_button(
+                label="⬇️ Download Full Report (.md)",
+                data=cached_report["report_markdown"].encode("utf-8"),
+                file_name=f"{cached_report['incident_id']}_incident_report.md",
+                mime="text/markdown",
+                key=f"dl_report_{cache_key[:10]}",
+                width="stretch",
+            )
+
+        with subtab_email:
+            raw_subject = cached_report["email_subject"]
+            raw_body = cached_report["email_body"]
+            safe_subject = html.escape(raw_subject)
+            safe_body_html = html.escape(raw_body).replace("\n", "<br>")
+            mailto_href = f"mailto:?subject={quote(raw_subject)}&body={quote(raw_body)}"
+
+            render_html(
+                f"""
+                <div class="np-email-preview">
+                    <div class="np-subject-pill">Subject: {safe_subject}</div>
+                    <div style="color:#E2E8F0; font-size:0.9rem; line-height:1.6;">{safe_body_html}</div>
+                </div>
+                """
+            )
+            st.code(f"Subject: {raw_subject}\n\n{raw_body}", language=None)
+            render_html(
+                f'<a class="np-mailto-btn" href="{mailto_href}" target="_blank" rel="noopener noreferrer">📧 Open in Email Client</a>'
+            )
+
+
+def render_live_simulator_tab(
+    predictor: DowntimePredictor,
+    gemini_assistant: NetPulseGeminiAssistant,
+) -> tuple[dict[str, float | int], dict[str, Any]]:
     """Tab 2: Interactive telemetry simulator with presets, grouped sliders, and diagnostics."""
     initialize_simulator_state()
     sync_preset_state_with_sliders()
@@ -779,8 +929,15 @@ def render_live_simulator_tab(predictor: DowntimePredictor) -> None:
                     </ol>
                 </div>
             </div>
+            <div class="np-ai-tip">
+                💬 Need a simple Marathi/English explanation? Open the <strong>🤖 AI NOC Assistant</strong> tab — live numbers are synced automatically.
+            </div>
             """
         )
+
+        render_incident_report_section(telemetry_input, prediction, gemini_assistant)
+
+    return telemetry_input, prediction
 
 
 def validate_uploaded_telemetry(df: pd.DataFrame) -> tuple[bool, str, pd.DataFrame]:
@@ -1162,6 +1319,150 @@ def render_model_intelligence_tab(metrics: dict[str, Any]) -> None:
             )
 
 
+def _queue_noc_starter_prompt(prompt_text: str) -> None:
+    """Callback queuing a one-click starter prompt for Tab 5 AI NOC Assistant."""
+    st.session_state["queued_noc_prompt"] = prompt_text
+
+
+def _clear_noc_chat_history() -> None:
+    """Callback clearing the live NOC Assistant conversation history."""
+    st.session_state["noc_chat_history"] = []
+    st.session_state.pop("queued_noc_prompt", None)
+
+
+def render_ai_assistant_tab(
+    gemini_assistant: NetPulseGeminiAssistant,
+    telemetry_input: dict[str, Any],
+    prediction: dict[str, Any],
+) -> None:
+    """Tab 5: Dedicated Marathi / English AI NOC Co-Pilot synced with Tab 2 live telemetry."""
+    if "noc_chat_history" not in st.session_state:
+        st.session_state["noc_chat_history"] = []
+
+    col_ctx, col_chat = st.columns([0.32, 0.68], gap="large")
+
+    with col_ctx:
+        with st.container(border=True):
+            render_html(
+                """
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.4rem; margin-bottom:0.75rem;">
+                    <span style="font-weight:700; font-size:1rem; color:#F8FAFC;">📡 Live Synced Telemetry Context</span>
+                    <span class="np-sync-badge"><span class="live-dot"></span>SYNCED WITH SIMULATOR</span>
+                </div>
+                """
+            )
+            status = prediction["predicted_status"]
+            risk_score = prediction["risk_score"]
+            status_color = STATUS_COLORS[status]
+            banner_cls = "status-normal" if status == "Normal" else ("status-warning" if status == "Warning" else "status-critical")
+            banner_label = "HEALTHY" if status == "Normal" else ("WARNING" if status == "Warning" else "CRITICAL")
+
+            render_html(
+                f"""
+                <div class="status-banner {banner_cls}" style="padding:0.8rem 1rem; margin-bottom:0.75rem;">
+                    <div>
+                        <div style="font-size:0.72rem; color:#94A3B8; text-transform:uppercase;">Live Status</div>
+                        <div class="np-mono" style="font-size:1.15rem; font-weight:800; color:{status_color};">{banner_label}</div>
+                    </div>
+                    <div style="text-align:right;">
+                        <div style="font-size:0.72rem; color:#94A3B8; text-transform:uppercase;">Risk Score</div>
+                        <div class="np-mono" style="font-size:1.1rem; font-weight:800; color:{status_color};">{risk_score:.1f} / 100</div>
+                    </div>
+                </div>
+                """
+            )
+
+            kv_rows = [
+                ("CPU Usage", f"{float(telemetry_input['cpu_usage_pct']):.1f}%"),
+                ("Memory Usage", f"{float(telemetry_input['memory_usage_pct']):.1f}%"),
+                ("Server Temp", f"{float(telemetry_input['server_temp_c']):.1f}°C"),
+                ("Bandwidth Util", f"{float(telemetry_input['bandwidth_util_pct']):.1f}%"),
+                ("Packet Loss", f"{float(telemetry_input['packet_loss_pct']):.2f}%"),
+                ("Latency", f"{float(telemetry_input['network_latency_ms']):.1f} ms"),
+                ("RTSP Streams", f"{int(telemetry_input['active_camera_streams'])}"),
+                ("UPS Load", f"{float(telemetry_input['ups_load_pct']):.1f}%"),
+            ]
+            kv_html = "".join(
+                f'<div class="np-telemetry-kv"><span style="color:#94A3B8;">{k}</span><span class="np-mono" style="color:#F8FAFC; font-weight:600;">{v}</span></div>'
+                for k, v in kv_rows
+            )
+            render_html(f'<div style="margin-bottom:0.8rem;">{kv_html}</div>')
+
+            st.button(
+                "🗑️ Clear Chat",
+                key="clear_noc_chat_btn",
+                on_click=_clear_noc_chat_history,
+                width="stretch",
+            )
+
+    with col_chat:
+        with st.container(border=True):
+            st.markdown("#### 💬 NetPulse AI Co-Pilot (Marathi / English)")
+            if not gemini_assistant.is_configured:
+                render_html(
+                    '<div class="np-amber-notice" style="margin-bottom:0.75rem;">Gemini API key not configured. Add <code>GEMINI_API_KEY</code> to <code>.env</code> or Streamlit Secrets to enable live AI replies.</div>'
+                )
+
+            starter_prompts = [
+                "Ha alert ka alay? Sopya Marathit samjav",
+                "Junior technician sathi step-by-step fix sang",
+                "Explain current risk & business impact in English",
+                "Boss sathi 3-line WhatsApp status update lihun de",
+            ]
+            row1_col1, row1_col2 = st.columns(2, gap="small")
+            row2_col1, row2_col2 = st.columns(2, gap="small")
+            starter_slots = [row1_col1, row1_col2, row2_col1, row2_col2]
+            for idx, (slot, prompt_text) in enumerate(zip(starter_slots, starter_prompts)):
+                with slot:
+                    st.button(
+                        prompt_text,
+                        key=f"noc_starter_btn_{idx}",
+                        on_click=_queue_noc_starter_prompt,
+                        args=(prompt_text,),
+                        width="stretch",
+                    )
+
+            queued_prompt = st.session_state.pop("queued_noc_prompt", None)
+            if queued_prompt:
+                prior_history = list(st.session_state["noc_chat_history"])
+                with st.spinner("NetPulse AI Co-Pilot is analyzing live telemetry..."):
+                    ai_reply = gemini_assistant.chat_noc_assistant(
+                        user_message=queued_prompt,
+                        chat_history=prior_history,
+                        telemetry=telemetry_input,
+                        prediction=prediction,
+                    )
+                st.session_state["noc_chat_history"].append({"role": "user", "content": queued_prompt})
+                st.session_state["noc_chat_history"].append({"role": "assistant", "content": ai_reply})
+
+            if not st.session_state["noc_chat_history"]:
+                st.caption("Ask anything about the live telemetry state in Marathi, Romanized Marathi, or English.")
+
+            for msg in st.session_state["noc_chat_history"]:
+                with st.chat_message(msg["role"]):
+                    st.markdown(msg["content"])
+
+            user_typed = st.chat_input(
+                "Vichara Marathi, Hinglish kiva English madhe...",
+                key="noc_copilot_chat_input",
+            )
+            if user_typed:
+                with st.chat_message("user"):
+                    st.markdown(user_typed)
+                prior_history = list(st.session_state["noc_chat_history"])
+                with st.chat_message("assistant"):
+                    with st.spinner("NetPulse AI Co-Pilot is analyzing live telemetry..."):
+                        ai_reply = gemini_assistant.chat_noc_assistant(
+                            user_message=user_typed,
+                            chat_history=prior_history,
+                            telemetry=telemetry_input,
+                            prediction=prediction,
+                        )
+                    st.markdown(ai_reply)
+                st.session_state["noc_chat_history"].append({"role": "user", "content": user_typed})
+                st.session_state["noc_chat_history"].append({"role": "assistant", "content": ai_reply})
+
+
 def render_footer() -> None:
     """Render custom enterprise NetPulse AI glassmorphic footer bar."""
     render_html(
@@ -1195,14 +1496,16 @@ def main() -> None:
         )
         return
 
-    render_top_header(metrics)
+    gemini_assistant = load_gemini_assistant()
+    render_top_header(metrics, gemini_assistant)
 
-    tab1, tab2, tab3, tab4 = st.tabs(
+    tab1, tab2, tab3, tab4, tab5 = st.tabs(
         [
             "🏠 Command Home",
             "🎛️ Live Telemetry Simulator",
             "📂 Batch Log Scanner",
             "📊 Model Intelligence",
+            "🤖 AI NOC Assistant",
         ]
     )
 
@@ -1210,13 +1513,16 @@ def main() -> None:
         render_command_home_tab(metrics)
 
     with tab2:
-        render_live_simulator_tab(predictor)
+        live_telemetry, live_prediction = render_live_simulator_tab(predictor, gemini_assistant)
 
     with tab3:
         render_batch_scanner_tab(predictor)
 
     with tab4:
         render_model_intelligence_tab(metrics)
+
+    with tab5:
+        render_ai_assistant_tab(gemini_assistant, live_telemetry, live_prediction)
 
     render_footer()
 
